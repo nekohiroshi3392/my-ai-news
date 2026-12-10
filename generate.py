@@ -34,15 +34,21 @@ lines = json.loads(res.text)
 
 # 3. 各セリフをMP3に変換
 VOICES = {
-    "caster": "ja-JP-NanamiNeural",
-    "weather": "ja-JP-MayuNeural",
+    "caster": {"voice": "ja-JP-NanamiNeural", "rate": "+0%", "pitch": "+0Hz"},
+    "weather": {"voice": "ja-JP-NanamiNeural", "rate": "+5%", "pitch": "+20Hz"},
 }
+# ※男性キャスターにしたい場合は "ja-JP-KeitaNeural" を指定
 
 async def make_audio():
     for i, item in enumerate(lines):
         filename = f"{i:02d}.mp3"
-        voice = VOICES.get(item["speaker"], "ja-JP-NanamiNeural")
-        communicate = edge_tts.Communicate(item["text"], voice)
+        cfg = VOICES.get(item["speaker"], VOICES["caster"])
+        communicate = edge_tts.Communicate(
+            item["text"],
+            cfg["voice"],
+            rate=cfg["rate"],
+            pitch=cfg["pitch"],
+        )
         await communicate.save(f"{OUT_DIR}/{filename}")
         item["audio"] = f"data/{filename}"
 
