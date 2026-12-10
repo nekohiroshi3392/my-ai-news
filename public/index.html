@@ -10,9 +10,11 @@
     .talking { animation: talk 0.25s infinite alternate; }
     @keyframes talk { from { transform: translateY(0); } to { transform: translateY(-6px); } }
     #telop { position: absolute; bottom: 20px; width: 90%; background: rgba(0,0,0,0.75); padding: 16px; font-size: 24px; border-radius: 8px; text-align: center; }
+    #playBtn { position: absolute; top: 16px; right: 16px; padding: 10px 16px; font-size: 16px; background: #2563eb; color: #fff; border: none; border-radius: 6px; cursor: pointer; z-index: 10; }
   </style>
 </head>
 <body>
+  <button id="playBtn">▶ ニュースを再生</button>
   <div id="stage">
     <img id="chara" src="img/idle.png" alt="caster" />
     <div id="telop">待機中...</div>
@@ -21,51 +23,74 @@
   <script>
     const chara = document.getElementById("chara");
     const telop = document.getElementById("telop");
+    const playBtn = document.getElementById("playBtn");
     let isPlaying = false;
 
-    async function checkNews() {
+    async function fetchNews() {
+      const res = await fetch(`data/script.json?t=${Date.now()}`);
+      if (!res.ok) return null;
+      return await res.json();
+    }
+
+    async function checkNews(force = false) {
       if (isPlaying) return;
       try {
-        // キャッシュ回避のため現在時刻をクエリに付与
-        const res = await fetch(`data/script.json?t=${Date.now()}`);
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await fetchNews();
+        if (!data) return;
 
         const lastPlayed = localStorage.getItem("lastNewsId");
-        if (data.id !== lastPlayed) {
+        if (force || data.id !== lastPlayed) {
           isPlaying = true;
-          await playProgram(data.lines);
-          localStorage.setItem("lastNewsId", data.id);
+          const completed = await playProgram(data.lines);
+          if (completed) {
+            localStorage.setItem("lastNewsId", data.id);
+          }
           isPlaying = false;
         }
       } catch (e) {
         console.error(e);
+        isPlaying = false;
       }
     }
 
     async function playProgram(lines) {
       for (const line of lines) {
-        // 感情・話者に応じて画像切り替え（例: caster_happy.png）
         chara.src = `img/${line.speaker}_${line.emotion}.png`;
         chara.classList.add("talking");
         telop.textContent = line.text;
 
-        await new Promise((resolve) => {
+        const result = await new Promise((resolve) => {
           const audio = new Audio(`${line.audio}?t=${Date.now()}`);
-          audio.onended = resolve;
-          audio.onerror = resolve;
-          audio.play().catch(resolve);
+          audio.onended = () => resolve("ok");
+          audio.onerror = () => resolve("error");
+          audio.play().catch((err) => {
+            if (err.name === "NotAllowedError") {
+              resolve("blocked");
+            } else {
+              resolve("error");
+            }
+          });
         });
+
+        if (result === "blocked") {
+          chara.classList.remove("talking");
+          telop.textContent = "自動再生がブロックされました。右上の「▶ ニュースを再生」を押してください";
+          return false; // 再生済みにしない
+        }
       }
-      // 終了後は待機状態へ戻す
+
       chara.classList.remove("talking");
       chara.src = "img/idle.png";
       telop.textContent = "待機中...";
+      return true;
     }
 
-    // 起動時と1分おきにチェック
-    checkNews();
-    setInterval(checkNews, 60 * 1000);
+    // 手動テスト再生ボタン
+    playBtn.addEventListener("click", () => checkNews(true));
+
+    // 起動時と1分おきに自動チェック（Fire HD 8等ではそのまま自動再生される）
+    checkNews(false);
+    setInterval(() => checkNews(false), 60 * 1000);
   </script>
 </body>
 </html>
