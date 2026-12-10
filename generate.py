@@ -1,11 +1,12 @@
-import asyncio
 import json
 import os
+import time
 import urllib.request
+import wave
 from datetime import datetime, timezone, timedelta
 import feedparser
-import edge_tts
 from google import genai
+from google.genai import types
 
 OUT_DIR = "public/data"
 os.makedirs(OUT_DIR, exist_ok=True)
@@ -80,24 +81,56 @@ res = client.models.generate_content(
 )
 lines = json.loads(res.text)
 
-# 4. 各セリフをMP3に変換
-VOICES = {
-    "caster": {"voice": "ja-JP-NanamiNeural", "rate": "+0%", "pitch": "+0Hz"},
-    "commentator": {"voice": "ja-JP-KeitaNeural", "rate": "+0%", "pitch": "-5Hz"},
-    "weather": {"voice": "ja-JP-NanamiNeural", "rate": "+5%", "pitch": "+20Hz"},
+# 4. Gemini 3.8 Flash-Lite TTSで各セリフをWAVに変換
+VOICE_NAMES = {
+    "caster": "Kore",        # 落ち着いた女性ボイス
+    "commentator": "Charon", # 落ち着いた男性ボイス
+    "weather": "Aoede",      # 明るめの女性ボイス
 }
 
-async def make_audio():
+TONE_GUIDE = {
+    "neutral": "ニュースキャスターのように聞き取りやすく落ち着いたトーンで読んでください:",
+    "happy": "朝の番組らしく明るく親しみやすいトーンで読んでください:",
+    "serious": "真剣で落ち着いたトーンで丁寧に読んでください:",
+}
+
+def save_wav(filepath, pcm_bytes, sample_rate=24000):
+    with wave.open(filepath, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)  # 16-bit
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+
+def make_audio():
     for i, item in enumerate(lines):
-        filename = f"{i:02d}.mp3"
-        cfg = VOICES.get(item["speaker"], VOICES["caster"])
-        communicate = edge_tts.Communicate(
-            item["text"], cfg["voice"], rate=cfg["rate"], pitch=cfg["pitch"]
+        filename = f"{i:02d}.wav"
+        voice_name = VOICE_NAMES.get(item["speaker"], "Kore")
+        tone = TONE_GUIDE.get(item["emotion"], TONE_GUIDE["neutral"])
+
+        tts_res = client.models.generate_content(
+            model="gemini-3.8-flash-lite-tts",
+            contents=f"{tone}\n{item['text']}",
+            config=types.GenerateContentConfig(
+                response_modalities=["AUDIO"],
+                speech_config=types.SpeechConfig(
+                    voice_config=types.VoiceConfig(
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                            voice_name=voice_name
+                        )
+                    )
+                ),
+            ),
         )
-        await communicate.save(f"{OUT_DIR}/{filename}")
+
+        # 音声データ（PCM）を取り出してWAV保存
+        pcm_data = tts_res.candidates[0].content.parts[0].inline_data.data
+        save_wav(f"{OUT_DIR}/{filename}", pcm_data)
         item["audio"] = f"data/{filename}"
 
-asyncio.run(make_audio())
+        # 無料枠のレート制限（RPM）回避のため少し待機
+        time.sleep(1.0)
+
+make_audio()
 
 # 5. script.json に保存
 jst = timezone(timedelta(hours=9))
