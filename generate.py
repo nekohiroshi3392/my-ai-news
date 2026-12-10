@@ -1,12 +1,11 @@
+import base64
 import json
 import os
 import time
 import urllib.request
-import wave
 from datetime import datetime, timezone, timedelta
 import feedparser
 from google import genai
-from google.genai import types
 
 OUT_DIR = "public/data"
 os.makedirs(OUT_DIR, exist_ok=True)
@@ -81,53 +80,51 @@ res = client.models.generate_content(
 )
 lines = json.loads(res.text)
 
-# 4. Gemini 3.8 Flash-Lite TTSで各セリフをWAVに変換
+# 4. Gemini 3.8 Flash-Lite TTS（Interactions API）で各セリフをWAVに変換
 VOICE_NAMES = {
-    "caster": "voice_u7yy7mlhbplw",        # 落ち着いた女性ボイス
-    "commentator": "Charon", # 落ち着いた男性ボイス
-    "weather": "Aoede",      # 明るめの女性ボイス
+    "caster": "voice_u7yy7mlhbplw", # ご指定のカスタムボイスID
+    "commentator": "Charon",        # 落ち着いた男性ボイス
+    "weather": "Aoede",             # 明るめの女性ボイス
 }
 
 TONE_GUIDE = {
-    "neutral": "ニュースキャスターのように聞き取りやすく落ち着いたトーンで読んでください:",
-    "happy": "朝の番組らしく明るく親しみやすいトーンで読んでください:",
-    "serious": "真剣で落ち着いたトーンで丁寧に読んでください:",
+    "neutral": "ニュースキャスターのように聞き取りやすく落ち着いたトーンで",
+    "happy": "朝の番組らしく明るく親しみやすいトーンで",
+    "serious": "真剣で落ち着いたトーンで丁寧に",
 }
-
-def save_wav(filepath, pcm_bytes, sample_rate=24000):
-    with wave.open(filepath, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)  # 16-bit
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm_bytes)
 
 def make_audio():
     for i, item in enumerate(lines):
         filename = f"{i:02d}.wav"
         voice_name = VOICE_NAMES.get(item["speaker"], "Kore")
-        tone = TONE_GUIDE.get(item["emotion"], TONE_GUIDE["neutral"])
+        style = TONE_GUIDE.get(item["emotion"], TONE_GUIDE["neutral"])
 
-        tts_res = client.models.generate_content(
+        interaction = client.interactions.create(
             model="gemini-3.8-flash-lite-tts",
-            contents=f"{tone}\n{item['text']}",
-            config=types.GenerateContentConfig(
-                response_modalities=["AUDIO"],
-                speech_config=types.SpeechConfig(
-                    voice_config=types.VoiceConfig(
-                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                            voice_name=voice_name
-                        )
-                    )
-                ),
-            ),
+            input=[{
+                "type": "user_input",
+                "content": [{
+                    "type": "text",
+                    "text": item["text"],
+                    "annotations": [{
+                        "type": "speech_metadata",
+                        "style": style,
+                    }],
+                }],
+            }],
+            response_format={"type": "audio"},
+            generation_config={
+                "speech_config": [
+                    {"voice": voice_name},
+                ]
+            },
         )
 
-        # 音声データ（PCM）を取り出してWAV保存
-        pcm_data = tts_res.candidates[0].content.parts[0].inline_data.data
-        save_wav(f"{OUT_DIR}/{filename}", pcm_data)
-        item["audio"] = f"data/{filename}"
+        # Base64デコードしてそのままWAVファイルとして保存
+        with open(f"{OUT_DIR}/{filename}", "wb") as f:
+            f.write(base64.b64decode(interaction.output_audio.data))
 
-        # 無料枠のレート制限（RPM）回避のため少し待機
+        item["audio"] = f"data/{filename}"
         time.sleep(1.0)
 
 make_audio()
