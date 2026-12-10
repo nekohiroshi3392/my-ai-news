@@ -83,7 +83,7 @@ lines = json.loads(res.text)
 
 # 4. Gemini 3.8 Flash-Lite TTSで各セリフをWAVに変換
 VOICE_NAMES = {
-    "caster": "Kore",        # 落ち着いた女性ボイス
+    "caster": "voice_u7yy7mlhbplw",        # 落ち着いた女性ボイス
     "commentator": "Charon", # 落ち着いた男性ボイス
     "weather": "Aoede",      # 明るめの女性ボイス
 }
