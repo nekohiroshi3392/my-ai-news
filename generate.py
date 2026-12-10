@@ -43,7 +43,10 @@ feed = feedparser.parse("https://www.nhk.or.jp/rss/news/cat0.xml")
 headlines = "\n".join([f"- {e.title}" for e in feed.entries[:3]])
 
 # 3. Geminiで「ニュース → 討論 → お天気 → 締め」の台本JSONを生成
-client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+client = genai.Client(
+    api_key=os.environ["GEMINI_API_KEY"],
+    http_options={"api_version": "v1beta"},
+)
 prompt = f"""
 以下のニュース見出しと天気情報から、朝の短い情報番組の台本をJSON配列で作成してください。
 
