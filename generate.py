@@ -86,7 +86,7 @@ lines = json.loads(res.text)
 # 4. Gemini 3.8 Flash-Lite TTS（Interactions API）で各セリフをWAVに変換
 VOICE_NAMES = {
     "caster": "voice_u7yy7mlhbplw", # ご指定のカスタムボイスID
-    "commentator": "Charon",        # 落ち着いた男性ボイス
+    "commentator": "voice_t3b7abz7e67g",        # 落ち着いた男性ボイス
     "weather": "Aoede",             # 明るめの女性ボイス
 }
 
