@@ -9,9 +9,6 @@ import wave
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
-import feedparser
-from google import genai
-
 try:
     import jpholiday
 except ImportError:
@@ -224,6 +221,8 @@ def fetch_weather(day_offset=0):
 
 
 def fetch_nhk_headlines(limit=3):
+    import feedparser
+
     feed = feedparser.parse(NHK_RSS_URL)
     return [e.title for e in feed.entries[:limit]]
 
@@ -677,6 +676,8 @@ def main():
     weather_info = fetch_weather(day_offset=schedule_info["day_offset"])
     headline_list = fetch_nhk_headlines(limit=3)
     trends = fetch_sns_trends(limit=8)
+
+    from google import genai
 
     client = genai.Client(
         api_key=os.environ["GEMINI_API_KEY"],
