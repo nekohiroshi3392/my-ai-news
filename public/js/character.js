@@ -222,6 +222,25 @@ export class CharacterView {
           })
         );
       }
+
+      for (const emotion of EMOTIONS) {
+        tasks.push(
+          this._findFirstAsset(`${jpName}_${emotion}`).then(async (baseImg) => {
+            if (!baseImg) return;
+            if (!this.frames.has(`${emotion}:base`)) {
+              this._registerFrame(`${emotion}:base`, baseImg);
+            }
+            await Promise.all(
+              VARIANTS.filter((v) => v !== "base").map(async (variant) => {
+                const img = await this._findFirstAsset(`${jpName}_${emotion}_${variant}`);
+                if (img && !this.frames.has(`${emotion}:${variant}`)) {
+                  this._registerFrame(`${emotion}:${variant}`, img);
+                }
+              })
+            );
+          })
+        );
+      }
     }
 
     await Promise.all(tasks);

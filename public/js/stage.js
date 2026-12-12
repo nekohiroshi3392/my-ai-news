@@ -221,8 +221,15 @@ export class BroadcastStage {
       this.characters.commentator.setSpeakingState(
         speaker === "commentator" ? "speaking" : "listening"
       );
-      if (speaker === "caster" || speaker === "commentator") {
+      if (emotion === "serious") {
+        this.characters.caster.setEmotion("serious");
+        this.characters.commentator.setEmotion("serious");
+      } else if (speaker === "caster" || speaker === "commentator") {
         this.characters[speaker].setEmotion(emotion);
+        const listener = speaker === "caster" ? this.characters.commentator : this.characters.caster;
+        if (listener.emotion === "serious") {
+          listener.setEmotion("neutral");
+        }
       }
       return;
     }
