@@ -35,8 +35,8 @@
 以下の日本語ファイル名でも自動認識されます（英語表記がある場合はそちらが優先）：
 
 - **スタジオ背景:** `スタジオ背景.webp` / `.png`（または `bg_studio.webp` / `.png`）
-- **キャラクター基本:** `キャスター.webp`, `コメンテーター.webp`, `お天気.webp`
-- **差分:** `キャスター_talk.webp`, `キャスター_blink.webp`, `キャスター_blink_talk.webp`（`コメンテーター`・`お天気`も同様）
+- **キャラクター基本:** `キャスター.webp`, `コメンテーター.webp`, `お天気キャスター.webp`（`お天気.webp` も可）
+- **差分:** `キャスター_talk.webp`, `キャスター_blink.webp`, `キャスター_blink_talk.webp`（`コメンテーター`・`お天気キャスター`も同様）
 - **感情差分（任意）:** `{jpName}_{emotion}[_talk|_blink|_blink_talk].(webp|png)`（例: `キャスター_serious.webp` / `_serious_talk.webp` / `_serious_blink.webp` / `_serious_blink_talk.webp`）
 - **待機アニメーション（任意）:** `{speaker}_idle_{action}_{1..6}.(webp|png)`（例: `キャスター_idle_panic_1.webp`〜`6.webp`、将来は `sleep` / `spaceout` も対応）
 

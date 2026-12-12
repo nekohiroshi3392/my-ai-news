@@ -5,9 +5,9 @@ const IDLE_ACTION_NAMES = ["panic", "sleep", "spaceout"];
 const IDLE_ACTION_MAX_FRAMES = 6;
 
 const SPEAKER_JP_NAMES = {
-  caster: "キャスター",
-  commentator: "コメンテーター",
-  weather: "お天気",
+  caster: ["キャスター"],
+  commentator: ["コメンテーター"],
+  weather: ["お天気キャスター", "お天気"],
 };
 
 const SPEAKER_PALETTES = {
@@ -209,8 +209,8 @@ export class CharacterView {
       }
     }
 
-    const jpName = SPEAKER_JP_NAMES[this.speakerId];
-    if (jpName) {
+    const jpNames = SPEAKER_JP_NAMES[this.speakerId] || [];
+    for (const jpName of jpNames) {
       for (const variant of VARIANTS) {
         const suffix = variant === "base" ? "" : `_${variant}`;
         const jpStem = `${jpName}${suffix}`;
@@ -244,14 +244,16 @@ export class CharacterView {
     }
 
     await Promise.all(tasks);
-    await this._preloadIdleActions(jpName);
+    await this._preloadIdleActions(jpNames);
     this._render();
   }
 
-  async _preloadIdleActions(jpName) {
+  async _preloadIdleActions(jpNames) {
     const stemsFor = (action, idx) => {
       const list = [`${this.speakerId}_idle_${action}_${idx}`];
-      if (jpName) list.push(`${jpName}_idle_${action}_${idx}`);
+      for (const jpName of jpNames) {
+        list.push(`${jpName}_idle_${action}_${idx}`);
+      }
       return list;
     };
 

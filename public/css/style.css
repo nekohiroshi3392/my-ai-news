@@ -528,10 +528,10 @@ html, body {
 }
 
 #slot-weather {
-  left: 76%;
-  bottom: 13%;
-  height: 64%;
-  width: 25%;
+  left: 75%;
+  bottom: 18%;
+  height: 70%;
+  width: 26%;
 }
 
 .char-slot.is-visible {
