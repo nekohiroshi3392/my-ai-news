@@ -284,7 +284,7 @@ export class CharacterView {
     return Array.from(this.idleActions.keys());
   }
 
-  _triggerSoftTransition(ms = 260) {
+  _triggerSoftTransition(ms = 650) {
     this.slotEl.classList.add("is-soft-transition");
     clearTimeout(this.softTransitionTimer);
     this.softTransitionTimer = setTimeout(() => {
@@ -299,7 +299,7 @@ export class CharacterView {
     if (!img) return false;
 
     if (soft || !this.activeActionFrameEl) {
-      this._triggerSoftTransition(260);
+      this._triggerSoftTransition(650);
     }
 
     if (this.activeActionCssClass) {
@@ -323,7 +323,7 @@ export class CharacterView {
     }
     if (this.activeActionFrameEl) {
       if (soft) {
-        this._triggerSoftTransition(260);
+        this._triggerSoftTransition(650);
       } else {
         clearTimeout(this.softTransitionTimer);
         this.slotEl.classList.remove("is-soft-transition");

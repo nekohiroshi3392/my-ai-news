@@ -635,7 +635,13 @@ html, body {
 }
 
 .char-slot.is-soft-transition .char-frame {
-  transition: opacity 0.22s ease;
+  z-index: 1;
+  transition: opacity 0.45s ease-in 0.15s;
+}
+
+.char-slot.is-soft-transition .char-frame.active {
+  z-index: 2;
+  transition: opacity 0.55s ease-in-out;
 }
 
 /* Built-in SVG Fallback Avatar */
