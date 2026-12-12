@@ -37,6 +37,7 @@
 - **スタジオ背景:** `スタジオ背景.webp` / `.png`（または `bg_studio.webp` / `.png`）
 - **キャラクター基本:** `キャスター.webp`, `コメンテーター.webp`, `お天気.webp`
 - **差分:** `キャスター_talk.webp`, `キャスター_blink.webp`, `キャスター_blink_talk.webp`（`コメンテーター`・`お天気`も同様）
+- **待機アニメーション（任意）:** `{speaker}_idle_{action}_{1..6}.(webp|png)`（例: `キャスター_idle_panic_1.webp`〜`6.webp`、将来は `sleep` / `spaceout` も対応）
 
 ---
 

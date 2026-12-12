@@ -83,6 +83,8 @@ const demoPlayBtn = document.getElementById("demoPlayBtn");
 const demoStopBtn = document.getElementById("demoStopBtn");
 const testBlinkBtn = document.getElementById("testBlinkBtn");
 const testMouthBtn = document.getElementById("testMouthBtn");
+const testIdlePanicBtn = document.getElementById("testIdlePanicBtn");
+const casterSlotEl = document.getElementById("slot-caster");
 
 async function fetchNews() {
   const res = await fetch(`data/script.json?t=${Date.now()}`);
@@ -237,6 +239,28 @@ function setupControls() {
       charView.setForcedMouth(manualMouthState);
     }
   });
+
+  if (testIdlePanicBtn) {
+    testIdlePanicBtn.addEventListener("click", () => {
+      if (isPlaying) stopPlayback();
+      if (!stage.appEl.classList.contains("scene-idle")) {
+        stage.setIdle(latestProgramData?.weather || DEMO_PROGRAM.weather, latestProgramData?.headlines);
+      }
+      stage.playIdleAction("caster", "panic");
+    });
+  }
+
+  if (casterSlotEl) {
+    casterSlotEl.addEventListener("click", () => {
+      if (isPlaying || !stage.appEl.classList.contains("scene-idle")) return;
+      if (stage.idleDirector.isActionPlaying()) {
+        stage.stopIdleActions();
+        stage.idleDirector.start();
+      } else {
+        stage.playIdleAction("caster", "panic");
+      }
+    });
+  }
 
   if (new URLSearchParams(window.location.search).get("demo") === "1") {
     demoDrawer.classList.remove("hidden");

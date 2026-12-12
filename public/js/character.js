@@ -1,6 +1,8 @@
 const EMOTIONS = ["neutral", "happy", "serious"];
 const VARIANTS = ["base", "talk", "blink", "blink_talk"];
 const EXTENSIONS = ["webp", "png"];
+const IDLE_ACTION_NAMES = ["panic", "sleep", "spaceout"];
+const IDLE_ACTION_MAX_FRAMES = 6;
 
 const SPEAKER_JP_NAMES = {
   caster: "キャスター",
@@ -68,6 +70,9 @@ export class CharacterView {
     this.hasRasterAssets = false;
 
     this.frames = new Map(); // key: `${emotion}:${variant}` or "idle" -> <img>
+    this.idleActions = new Map(); // actionName -> Map<frameNumber, <img>>
+    this.activeActionFrameEl = null;
+    this.activeActionCssClass = "";
     this.activeFrameEl = null;
     this.blinkTimer = null;
     this.nodTimer = null;
@@ -219,7 +224,94 @@ export class CharacterView {
     }
 
     await Promise.all(tasks);
+    await this._preloadIdleActions(jpName);
     this._render();
+  }
+
+  async _preloadIdleActions(jpName) {
+    const stemsFor = (action, idx) => {
+      const list = [`${this.speakerId}_idle_${action}_${idx}`];
+      if (jpName) list.push(`${jpName}_idle_${action}_${idx}`);
+      return list;
+    };
+
+    const findActionFrame = async (action, idx) => {
+      for (const stem of stemsFor(action, idx)) {
+        const img = await this._findFirstAsset(stem);
+        if (img) return img;
+      }
+      return null;
+    };
+
+    await Promise.all(
+      IDLE_ACTION_NAMES.map(async (action) => {
+        const firstImg = await findActionFrame(action, 1);
+        if (!firstImg) return;
+        const map = new Map();
+        this._mountActionFrame(map, action, 1, firstImg);
+
+        const rest = [];
+        for (let idx = 2; idx <= IDLE_ACTION_MAX_FRAMES; idx++) {
+          rest.push(
+            findActionFrame(action, idx).then((img) => {
+              if (img) this._mountActionFrame(map, action, idx, img);
+            })
+          );
+        }
+        await Promise.all(rest);
+        this.idleActions.set(action, map);
+      })
+    );
+  }
+
+  _mountActionFrame(map, action, idx, img) {
+    img.className = "char-frame";
+    img.alt = `${this.speakerId} idle ${action} ${idx}`;
+    this.rasterLayer.appendChild(img);
+    map.set(idx, img);
+    this.hasRasterAssets = true;
+    this.rasterLayer.classList.remove("hidden");
+    this.svgLayer.classList.add("hidden");
+  }
+
+  hasIdleAction(actionName) {
+    const map = this.idleActions.get(actionName);
+    return Boolean(map && map.size > 0);
+  }
+
+  getAvailableIdleActions() {
+    return Array.from(this.idleActions.keys());
+  }
+
+  setIdleActionFrame(actionName, frameNumber, cssClass = "") {
+    const map = this.idleActions.get(actionName);
+    if (!map) return false;
+    const img = map.get(frameNumber);
+    if (!img) return false;
+
+    if (this.activeActionCssClass) {
+      this.slotEl.classList.remove(this.activeActionCssClass);
+      this.activeActionCssClass = "";
+    }
+    if (cssClass) {
+      this.slotEl.classList.add(cssClass);
+      this.activeActionCssClass = cssClass;
+    }
+
+    this.activeActionFrameEl = img;
+    this._render();
+    return true;
+  }
+
+  clearIdleAction() {
+    if (this.activeActionCssClass) {
+      this.slotEl.classList.remove(this.activeActionCssClass);
+      this.activeActionCssClass = "";
+    }
+    if (this.activeActionFrameEl) {
+      this.activeActionFrameEl = null;
+      this._render();
+    }
   }
 
   _registerFrame(key, img) {
@@ -268,7 +360,7 @@ export class CharacterView {
     this.slotEl.classList.add(`emotion-${this.emotion}`);
 
     if (this.hasRasterAssets) {
-      const nextFrame = this._resolveRasterFrame();
+      const nextFrame = this.activeActionFrameEl || this._resolveRasterFrame();
       if (this.activeFrameEl && this.activeFrameEl !== nextFrame) {
         this.activeFrameEl.classList.remove("active");
       }

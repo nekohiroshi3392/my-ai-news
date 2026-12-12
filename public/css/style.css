@@ -518,7 +518,12 @@ html, body {
   left: 42.3%;
   bottom: 39.2%;
   height: 47%;
-  width: 21%;
+  width: 39%;
+}
+
+#app.scene-idle #slot-caster {
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 #slot-weather {
@@ -580,6 +585,16 @@ html, body {
 
 .char-slot.is-nodding .char-voice-layer {
   animation: char-nod 0.32s ease-out;
+}
+
+.char-slot.idle-shake .char-voice-layer {
+  animation: char-panic-shake 0.16s ease-in-out infinite;
+}
+
+@keyframes char-panic-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-2px) rotate(-0.5deg); }
+  75% { transform: translateX(2px) rotate(0.5deg); }
 }
 
 @keyframes char-breathe {

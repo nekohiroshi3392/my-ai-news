@@ -1,4 +1,5 @@
 import { CharacterView } from "./character.js";
+import { IdleDirector } from "./idle-director.js";
 
 const SPEAKER_META = {
   caster: { label: "キャスター", roleClass: "role-caster" },
@@ -52,6 +53,7 @@ export class BroadcastStage {
       commentator: new CharacterView(document.getElementById("slot-commentator"), "commentator"),
       weather: new CharacterView(document.getElementById("slot-weather"), "weather"),
     };
+    this.idleDirector = new IdleDirector(this);
 
     this._startClock();
   }
@@ -186,9 +188,20 @@ export class BroadcastStage {
 
     this.characters.weather.setVisible(false);
     this.characters.weather.setSpeakingState("idle");
+
+    this.idleDirector.start();
+  }
+
+  playIdleAction(speaker = "caster", actionName = "panic") {
+    return this.idleDirector.playAction(speaker, actionName);
+  }
+
+  stopIdleActions() {
+    this.idleDirector.stop();
   }
 
   presentLine(line, index, total) {
+    this.idleDirector.stop();
     const scene = this._applySceneClasses(line.scene || "studio");
     const speaker = line.speaker && this.characters[line.speaker] ? line.speaker : "caster";
     const emotion = line.emotion || "neutral";
