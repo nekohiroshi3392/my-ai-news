@@ -2,95 +2,169 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <title>AI News</title>
-  <style>
-    body { margin: 0; background: #111; color: #fff; font-family: sans-serif; overflow: hidden; }
-    #stage { position: relative; width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: flex-end; }
-    #chara { max-height: 85vh; transition: transform 0.2s; }
-    .talking { animation: talk 0.25s infinite alternate; }
-    @keyframes talk { from { transform: translateY(0); } to { transform: translateY(-6px); } }
-    #telop { position: absolute; bottom: 20px; width: 90%; background: rgba(0,0,0,0.75); padding: 16px; font-size: 24px; border-radius: 8px; text-align: center; }
-    #playBtn { position: absolute; top: 16px; right: 16px; padding: 10px 16px; font-size: 16px; background: #2563eb; color: #fff; border: none; border-radius: 6px; cursor: pointer; z-index: 10; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MORNING AI NEWS</title>
+  <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
-  <button id="playBtn">▶ ニュースを再生</button>
-  <div id="stage">
-    <img id="chara" src="img/idle.png" alt="caster" />
-    <div id="telop">待機中...</div>
+  <div id="app" class="scene-idle">
+    <div id="bg-layer" aria-hidden="true">
+      <div class="bg-grid"></div>
+      <div class="bg-glow bg-glow-primary"></div>
+      <div class="bg-glow bg-glow-secondary"></div>
+    </div>
+
+    <header id="top-bar">
+      <div class="brand-group">
+        <div class="brand-badge">
+          <span class="on-air-dot" aria-hidden="true"></span>
+          <span id="on-air-label">STANDBY</span>
+          <span class="brand-title">MORNING AI NEWS</span>
+        </div>
+        <div id="clock-display" class="clock-pill">--/-- (---) --:--:--</div>
+      </div>
+
+      <div class="top-actions">
+        <span id="corner-badge" class="corner-pill">待機中</span>
+        <button id="playBtn" type="button" class="btn-primary">▶ ニュースを再生</button>
+        <button id="demoToggleBtn" type="button" class="btn-icon" title="プレビュー・デモパネル" aria-label="プレビュー・デモパネル">⚙</button>
+      </div>
+    </header>
+
+    <main id="stage">
+      <!-- Idle Panel -->
+      <section id="idle-panel" class="info-panel" aria-label="待機情報">
+        <div class="panel-eyebrow">SMART MORNING DISPLAY</div>
+        <div id="idle-time" class="idle-big-clock">--:--</div>
+        <div id="idle-date" class="idle-date">----/--/-- (---)</div>
+        <div id="idle-weather-card" class="idle-weather-mini">
+          <span id="idle-weather-icon" class="weather-emoji">☀️</span>
+          <div>
+            <div class="idle-weather-city">高松市の天気</div>
+            <div id="idle-weather-summary" class="idle-weather-text">天気データを取得中...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Studio Topic Panel -->
+      <section id="topic-panel" class="info-panel" aria-label="本日のトピック">
+        <div class="panel-eyebrow">TODAY'S HEADLINES</div>
+        <h2 class="panel-heading">今朝の主なニュース</h2>
+        <ul id="topic-list" class="topic-list">
+          <li>ニュースを読み込み中...</li>
+        </ul>
+      </section>
+
+      <!-- Weather Panel -->
+      <section id="weather-panel" class="info-panel" aria-label="高松市の天気予報">
+        <div class="panel-eyebrow">WEATHER FORECAST</div>
+        <h2 class="panel-heading">高松市 今日の天気</h2>
+        <div class="weather-hero">
+          <span id="weather-icon" class="weather-hero-icon">☀️</span>
+          <div id="weather-text" class="weather-hero-text">快晴</div>
+        </div>
+        <div class="weather-temps">
+          <div class="temp-pill temp-max">
+            <span class="temp-label">最高</span>
+            <span id="weather-max" class="temp-value">--℃</span>
+          </div>
+          <div class="temp-pill temp-min">
+            <span class="temp-label">最低</span>
+            <span id="weather-min" class="temp-value">--℃</span>
+          </div>
+        </div>
+        <div class="rain-block">
+          <div class="rain-header">
+            <span>降水確率</span>
+            <span id="weather-rain">--%</span>
+          </div>
+          <div class="rain-track">
+            <div id="weather-rain-bar" class="rain-fill" style="width: 0%;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SNS Trend Panel -->
+      <section id="sns-panel" class="info-panel" aria-label="SNSトレンド">
+        <div class="panel-eyebrow">SNS TREND PICKUP</div>
+        <div class="sns-hash-label"># 今日のSNSトレンド</div>
+        <h2 id="sns-keyword" class="sns-keyword">トレンドを取得中...</h2>
+        <p id="sns-summary" class="sns-summary">今朝の話題をチェックしています。</p>
+        <div class="sns-meta">
+          <span id="sns-source" class="sns-source-tag">Google Trends JP</span>
+        </div>
+      </section>
+
+      <!-- Character Stage -->
+      <div id="character-stage">
+        <div id="slot-caster" class="char-slot" data-speaker="caster"></div>
+        <div id="slot-commentator" class="char-slot" data-speaker="commentator"></div>
+        <div id="slot-weather" class="char-slot" data-speaker="weather"></div>
+      </div>
+
+      <div id="studio-desk" aria-hidden="true">
+        <div class="desk-trim"></div>
+      </div>
+    </main>
+
+    <footer id="broadcast-footer">
+      <div id="telop-box">
+        <div class="telop-meta">
+          <span id="speaker-tag" class="speaker-tag role-caster">キャスター</span>
+        </div>
+        <div id="telop" class="telop-text">待機中...</div>
+        <div id="progress-track" aria-hidden="true">
+          <div id="progress-bar"></div>
+        </div>
+      </div>
+
+      <div id="ticker-bar">
+        <span class="ticker-label">HEADLINES</span>
+        <div class="ticker-viewport">
+          <div id="ticker-content" class="ticker-content">MORNING AI NEWS — 最新のニュースと天気をお届けします</div>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Autoplay Block Notice -->
+    <div id="autoplay-banner" class="autoplay-banner hidden" role="alert">
+      <span>ブラウザの自動再生がブロックされました。ボタンを押して再生してください。</span>
+      <button id="bannerPlayBtn" type="button" class="btn-primary">▶ ニュースを再生</button>
+    </div>
+
+    <!-- Preview / Demo Drawer -->
+    <aside id="demo-drawer" class="demo-drawer hidden" aria-label="プレビュー・テストパネル">
+      <div class="drawer-header">
+        <strong>ビジュアル＆モーション確認</strong>
+        <button id="closeDemoBtn" type="button" class="btn-icon-sm" aria-label="閉じる">✕</button>
+      </div>
+      <div class="drawer-section">
+        <button id="demoPlayBtn" type="button" class="btn-accent full-width">▶ 全5シーン デモ番組を再生</button>
+        <button id="demoStopBtn" type="button" class="btn-secondary full-width">■ 停止して待機へ戻る</button>
+      </div>
+      <div class="drawer-section">
+        <div class="drawer-label">シーン確認</div>
+        <div class="drawer-grid">
+          <button type="button" data-test-scene="idle">idle</button>
+          <button type="button" data-test-scene="studio">studio</button>
+          <button type="button" data-test-scene="discussion">discussion</button>
+          <button type="button" data-test-scene="weather_map">weather</button>
+          <button type="button" data-test-scene="sns_trend">sns_trend</button>
+        </div>
+      </div>
+      <div class="drawer-section">
+        <div class="drawer-label">表情・モーション確認</div>
+        <div class="drawer-grid">
+          <button type="button" data-test-emotion="neutral">neutral</button>
+          <button type="button" data-test-emotion="happy">happy</button>
+          <button type="button" data-test-emotion="serious">serious</button>
+          <button type="button" id="testBlinkBtn">まばたき</button>
+          <button type="button" id="testMouthBtn">口パク切替</button>
+        </div>
+      </div>
+    </aside>
   </div>
 
-  <script>
-    const chara = document.getElementById("chara");
-    const telop = document.getElementById("telop");
-    const playBtn = document.getElementById("playBtn");
-    let isPlaying = false;
-
-    async function fetchNews() {
-      const res = await fetch(`data/script.json?t=${Date.now()}`);
-      if (!res.ok) return null;
-      return await res.json();
-    }
-
-    async function checkNews(force = false) {
-      if (isPlaying) return;
-      try {
-        const data = await fetchNews();
-        if (!data) return;
-
-        const lastPlayed = localStorage.getItem("lastNewsId");
-        if (force || data.id !== lastPlayed) {
-          isPlaying = true;
-          const completed = await playProgram(data.lines);
-          if (completed) {
-            localStorage.setItem("lastNewsId", data.id);
-          }
-          isPlaying = false;
-        }
-      } catch (e) {
-        console.error(e);
-        isPlaying = false;
-      }
-    }
-
-    async function playProgram(lines) {
-      for (const line of lines) {
-        chara.src = `img/${line.speaker}_${line.emotion}.png`;
-        chara.classList.add("talking");
-        telop.textContent = line.text;
-
-        const result = await new Promise((resolve) => {
-          const audio = new Audio(`${line.audio}?t=${Date.now()}`);
-          audio.onended = () => resolve("ok");
-          audio.onerror = () => resolve("error");
-          audio.play().catch((err) => {
-            if (err.name === "NotAllowedError") {
-              resolve("blocked");
-            } else {
-              resolve("error");
-            }
-          });
-        });
-
-        if (result === "blocked") {
-          chara.classList.remove("talking");
-          telop.textContent = "自動再生がブロックされました。右上の「▶ ニュースを再生」を押してください";
-          return false; // 再生済みにしない
-        }
-      }
-
-      chara.classList.remove("talking");
-      chara.src = "img/idle.png";
-      telop.textContent = "待機中...";
-      return true;
-    }
-
-    // 手動テスト再生ボタン
-    playBtn.addEventListener("click", () => checkNews(true));
-
-    // 起動時と1分おきに自動チェック（Fire HD 8等ではそのまま自動再生される）
-    checkNews(false);
-    setInterval(() => checkNews(false), 60 * 1000);
-  </script>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

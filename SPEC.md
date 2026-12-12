@@ -1,7 +1,7 @@
 # my-ai-news 仕様書
 
 ## 1. プロジェクト概要
-毎朝自動で最新ニュースと天気予報を取得し、AIによる「台本生成（討論含む）」と「音声合成」を行って、Webブラウザ（PC / Fire HD 8のFully Kiosk Browser等）で自動再生するAIニュース番組システム。
+毎朝自動で最新ニュース・天気予報・SNSトレンドを取得し、AIによる「台本生成（討論＋SNSトレンド締め含む）」と「音声合成」を行って、Webブラウザ（PC / Fire HD 8のFully Kiosk Browser等）で自動再生するAIニュース番組システム。
 
 - **リポジトリ:** `nekohiroshi3392/my-ai-news` (Public)
 - **公開URL:** `https://nekohiroshi3392.github.io/my-ai-news/`
@@ -14,6 +14,7 @@
 - **CI/CD & ホスティング:** GitHub Actions + GitHub Pages
 - **ワークフロー構成:** `.github/workflows/daily-news.yaml`
   - `build` ジョブ（生成・アーティファクトアップロード）と `deploy` ジョブ（Pages公開）の2ジョブ構成
+  - `workflow_dispatch` で実行モード（`realtime` / `batch`）を選択可能
 - **実行スケジュール:** 毎日 6:40 JST（`cron: '40 21 * * *'`）および手動実行（`workflow_dispatch`）
 
 ### バックエンド（番組生成スクリプト）
@@ -21,14 +22,21 @@
 - **依存ライブラリ (`requirements.txt`):** `feedparser`, `google-genai`
 - **ニュース取得:** NHKニュース RSS（`https://www.nhk.or.jp/rss/news/cat0.xml`）から最新3件
 - **天気取得:** Open-Meteo API（高松市: 緯度 `34.3401`, 経度 `134.0434` / APIキー不要）
-- **台本生成:** Gemini API (`gemini-2.5-flash` / JSON形式出力)
-- **音声生成:** Gemini 3.8 Flash-Lite TTS (`gemini-3.8-flash-lite-tts`)
-  - **API方式:** Interactions API (`client.interactions.create()`)
-  - **APIバージョン:** `v1beta` (`http_options={"api_version": "v1beta"}`)
-  - **出力形式:** Base64デコードしたWAVファイル（`public/data/00.wav`, `01.wav`...）
+- **SNSトレンド取得:** Google Trends 日本版 RSS（`https://trends.google.co.jp/trending/rss?geo=JP` / APIキー不要）
+- **台本生成:** Gemini API（`SCRIPT_MODEL` 環境変数で指定可能、デフォルト `gemini-flash-latest` / `response_schema` による構造化JSON出力）
+  - **番組構成:** `studio`（挨拶） → NHKニュース3件＋討論（`discussion`） → `weather_map`（天気） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
+- **音声生成:** Gemini 3.8 Flash-Lite TTS（`TTS_MODEL` 環境変数で指定可能、デフォルト `gemini-3.8-flash-lite-tts`）
+  - **出力形式:** WAVファイル（`public/data/00.wav`, `01.wav`...）
+- **実行モード (`--mode` / `EXECUTION_MODE`):**
+  - `realtime`（デフォルト・開発用）: 同期API（`models.generate_content` + `interactions.create`）で即時生成
+  - `batch`（本番運用向け）: Gemini Batch API（`client.batches.create` / 約50%コスト削減）を使用。失敗・タイムアウト時は `realtime` へ自動フォールバック
 
 ### フロントエンド（再生プレイヤー）
-- **構成:** 静的HTML / CSS / JavaScript (`public/index.html`)
+- **構成:** 静的HTML / CSS / ES Modules（ビルドツール不要、`public/index.html`, `public/css/style.css`, `public/js/*.js`）
+- **キャラクターアニメーション（PNGTuber方式）:**
+  - `lip-sync.js`: `Web Audio API (AnalyserNode)` によるリアルタイム音量解析口パク（EMA平滑化＋ヒステリシス＋疑似口パクフォールバック）
+  - `character.js`: 透過 WebP/PNG 差分の事前デコード＆瞬時切替、ランダムまばたき、実画像未配置時の内蔵 SVG 仮アバターフォールバック
+  - `style.css`: Fire HD 8 向けの軽量 GPU アニメーション（呼吸・揺れ・発話バウンス・うなずき・討論2人スポットライト）
 - **自動再生ロジック:**
   - 起動時および1分ごとに `data/script.json` をポーリング取得
   - `localStorage` の `lastNewsId` と `data.id` を比較し、未再生なら番組を再生
@@ -45,15 +53,21 @@ my-ai-news/
 │       └── daily-news.yaml   # 定時実行・ビルド・Pagesデプロイ設定
 ├── public/                   # GitHub Pages 公開対象
 │   ├── index.html            # 番組再生プレイヤー
-│   ├── img/                  # キャラクター立ち絵（透過PNG）
-│   │   ├── idle.png
-│   │   ├── caster_neutral.png / caster_happy.png / caster_serious.png
-│   │   ├── commentator_neutral.png / commentator_happy.png / commentator_serious.png
-│   │   └── weather_neutral.png / weather_happy.png
+│   ├── css/
+│   │   └── style.css         # 5シーン背景・UI・キャラクターモーション
+│   ├── js/
+│   │   ├── app.js            # 番組制御・ポーリング・デモUI
+│   │   ├── stage.js          # シーン切替・時計・天気・SNSトレンド・テロップ
+│   │   ├── character.js      # 差分解決・まばたき・SVG仮アバター
+│   │   └── lip-sync.js       # Web Audio API 音声連動口パク
+│   ├── img/                  # キャラクター立ち絵（透過WebP / 透過PNG）
+│   │   └── {speaker}_{emotion}[_talk|_blink|_blink_talk].(webp|png)
 │   └── data/                 # 自動生成される番組データ（.gitignore対象）
-│       ├── script.json
+│       ├── script.json       # id, weather, headlines, sns_trend, lines
 │       └── 00.wav, 01.wav, ...
-├── generate.py               # ニュース・天気取得、台本・音声生成スクリプト
+├── ASSETS_GUIDE.md           # キャラクター素材作成ガイド
+├── generate.py               # ニュース・天気・トレンド取得、台本・音声生成スクリプト
 ├── requirements.txt          # Python依存パッケージ
 ├── .gitignore                # .env, __pycache__/, public/data/ を除外
 └── SPEC.md                   # 本仕様書
+```

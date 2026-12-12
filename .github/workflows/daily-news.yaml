@@ -2,7 +2,17 @@ name: Daily AI News Deploy
 
 on:
   workflow_dispatch: # 手動テスト用
+    inputs:
+      mode:
+        description: 'Execution mode (realtime: immediate dev, batch: 50% off Batch API)'
+        required: false
+        default: 'realtime'
+        type: choice
+        options:
+          - realtime
+          - batch
   schedule:
+    # 実運用で batch モードに切り替える場合は、完了待ちを見込んで cron を少し早めるのがおすすめ（例: '10 21 * * *' = 6:10 JST）
     - cron: '40 21 * * *' # UTC 21:40 = 日本時間 翌朝 6:40
 
 permissions:
@@ -23,9 +33,13 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Generate news script and MP3
+      - name: Generate news script and audio
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # 本番バッチ運用へ切り替える際は 'realtime' を 'batch' に変更してください
+          EXECUTION_MODE: ${{ github.event.inputs.mode || 'realtime' }}
+          SCRIPT_MODEL: ${{ vars.SCRIPT_MODEL || 'gemini-flash-latest' }}
+          TTS_MODEL: ${{ vars.TTS_MODEL || 'gemini-3.8-flash-lite-tts' }}
         run: python generate.py
 
       - name: Upload Pages artifact

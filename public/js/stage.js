@@ -1,0 +1,225 @@
+import { CharacterView } from "./character.js";
+
+const SPEAKER_META = {
+  caster: { label: "キャスター", roleClass: "role-caster" },
+  commentator: { label: "コメンテーター", roleClass: "role-commentator" },
+  weather: { label: "お天気キャスター", roleClass: "role-weather" },
+  idle: { label: "待機中", roleClass: "role-idle" },
+};
+
+const SCENE_BADGES = {
+  idle: "待機中",
+  studio: "STUDIO / ニュース",
+  discussion: "DISCUSSION / 解説",
+  weather_map: "WEATHER / お天気",
+  sns_trend: "SNS TREND / 話題",
+};
+
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+
+export class BroadcastStage {
+  constructor() {
+    this.appEl = document.getElementById("app");
+    this.onAirLabel = document.getElementById("on-air-label");
+    this.clockDisplay = document.getElementById("clock-display");
+    this.idleTimeEl = document.getElementById("idle-time");
+    this.idleDateEl = document.getElementById("idle-date");
+    this.cornerBadge = document.getElementById("corner-badge");
+
+    this.idleWeatherIcon = document.getElementById("idle-weather-icon");
+    this.idleWeatherSummary = document.getElementById("idle-weather-summary");
+    this.topicListEl = document.getElementById("topic-list");
+
+    this.weatherIconEl = document.getElementById("weather-icon");
+    this.weatherTextEl = document.getElementById("weather-text");
+    this.weatherMaxEl = document.getElementById("weather-max");
+    this.weatherMinEl = document.getElementById("weather-min");
+    this.weatherRainEl = document.getElementById("weather-rain");
+    this.weatherRainBarEl = document.getElementById("weather-rain-bar");
+
+    this.snsKeywordEl = document.getElementById("sns-keyword");
+    this.snsSummaryEl = document.getElementById("sns-summary");
+    this.snsSourceEl = document.getElementById("sns-source");
+
+    this.speakerTagEl = document.getElementById("speaker-tag");
+    this.telopEl = document.getElementById("telop");
+    this.progressBarEl = document.getElementById("progress-bar");
+    this.tickerContentEl = document.getElementById("ticker-content");
+
+    this.characters = {
+      caster: new CharacterView(document.getElementById("slot-caster"), "caster"),
+      commentator: new CharacterView(document.getElementById("slot-commentator"), "commentator"),
+      weather: new CharacterView(document.getElementById("slot-weather"), "weather"),
+    };
+
+    this._startClock();
+  }
+
+  async preloadAssets() {
+    await Promise.all(Object.values(this.characters).map((c) => c.preload()));
+  }
+
+  _startClock() {
+    const update = () => {
+      const now = new Date();
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, "0");
+      const dd = String(now.getDate()).padStart(2, "0");
+      const w = WEEKDAYS[now.getDay()];
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mi = String(now.getMinutes()).padStart(2, "0");
+      const ss = String(now.getSeconds()).padStart(2, "0");
+
+      this.clockDisplay.textContent = `${mm}/${dd} (${w}) ${hh}:${mi}:${ss}`;
+      this.idleTimeEl.textContent = `${hh}:${mi}`;
+      this.idleDateEl.textContent = `${yyyy}/${mm}/${dd} (${w})`;
+    };
+    update();
+    setInterval(update, 1000);
+  }
+
+  updateWeather(weather) {
+    if (!weather) return;
+    const icon = weather.icon || "☀️";
+    const text = weather.text || "晴れ";
+    const max = weather.max ?? "--";
+    const min = weather.min ?? "--";
+    const rain = weather.rain ?? 0;
+
+    this.idleWeatherIcon.textContent = icon;
+    this.idleWeatherSummary.textContent = `${text}  最高 ${max}℃ / 最低 ${min}℃  降水 ${rain}%`;
+
+    this.weatherIconEl.textContent = icon;
+    this.weatherTextEl.textContent = text;
+    this.weatherMaxEl.textContent = `${max}℃`;
+    this.weatherMinEl.textContent = `${min}℃`;
+    this.weatherRainEl.textContent = `${rain}%`;
+    this.weatherRainBarEl.style.width = `${Math.max(0, Math.min(100, Number(rain) || 0))}%`;
+  }
+
+  updateHeadlines(headlines) {
+    if (!Array.isArray(headlines) || headlines.length === 0) return;
+    this.topicListEl.innerHTML = "";
+    for (const h of headlines) {
+      const li = document.createElement("li");
+      li.textContent = h;
+      this.topicListEl.appendChild(li);
+    }
+    this.tickerContentEl.textContent = headlines.join("  ｜  ");
+  }
+
+  updateSnsTrend(snsTrend) {
+    if (!snsTrend) return;
+    if (snsTrend.keyword) {
+      this.snsKeywordEl.textContent = snsTrend.keyword;
+    }
+    if (snsTrend.summary) {
+      this.snsSummaryEl.textContent = snsTrend.summary;
+    }
+    if (snsTrend.source) {
+      this.snsSourceEl.textContent = snsTrend.source;
+    }
+  }
+
+  _applySceneClasses(scene) {
+    const validScenes = ["idle", "studio", "discussion", "weather_map", "sns_trend"];
+    const target = validScenes.includes(scene) ? scene : "studio";
+    this.appEl.classList.remove(...validScenes.map((s) => `scene-${s}`));
+    this.appEl.classList.add(`scene-${target}`);
+
+    const isOnAir = target !== "idle";
+    this.appEl.classList.toggle("is-on-air", isOnAir);
+    this.onAirLabel.textContent = isOnAir ? "ON AIR" : "STANDBY";
+    this.cornerBadge.textContent = SCENE_BADGES[target] || target;
+    return target;
+  }
+
+  _setSpeakerTag(speaker) {
+    const meta = SPEAKER_META[speaker] || SPEAKER_META.caster;
+    this.speakerTagEl.textContent = meta.label;
+    this.speakerTagEl.className = `speaker-tag ${meta.roleClass}`;
+  }
+
+  setIdle(weather, headlines) {
+    if (weather) this.updateWeather(weather);
+    if (headlines) this.updateHeadlines(headlines);
+    this._applySceneClasses("idle");
+    this._setSpeakerTag("idle");
+    this.telopEl.textContent = "待機中...";
+    this.progressBarEl.style.width = "0%";
+
+    this.characters.caster.setVisible(true);
+    this.characters.caster.setEmotion("neutral");
+    this.characters.caster.setSpeakingState("idle");
+
+    this.characters.commentator.setVisible(false);
+    this.characters.commentator.setSpeakingState("idle");
+
+    this.characters.weather.setVisible(false);
+    this.characters.weather.setSpeakingState("idle");
+  }
+
+  presentLine(line, index, total) {
+    const scene = this._applySceneClasses(line.scene || "studio");
+    const speaker = line.speaker && this.characters[line.speaker] ? line.speaker : "caster";
+    const emotion = line.emotion || "neutral";
+
+    this._setSpeakerTag(speaker);
+    this.telopEl.textContent = line.text || "";
+    const pct = total > 0 ? Math.round(((index + 1) / total) * 100) : 0;
+    this.progressBarEl.style.width = `${pct}%`;
+
+    if (scene === "discussion") {
+      this.characters.caster.setVisible(true);
+      this.characters.commentator.setVisible(true);
+      this.characters.weather.setVisible(false);
+
+      this.characters.caster.setSpeakingState(speaker === "caster" ? "speaking" : "listening");
+      this.characters.commentator.setSpeakingState(
+        speaker === "commentator" ? "speaking" : "listening"
+      );
+      this.characters[speaker].setEmotion(emotion);
+      return;
+    }
+
+    if (scene === "weather_map") {
+      this.characters.caster.setVisible(false);
+      this.characters.commentator.setVisible(false);
+      this.characters.weather.setVisible(true);
+      this.characters.weather.setEmotion(emotion);
+      this.characters.weather.setSpeakingState("speaking");
+      return;
+    }
+
+    if (scene === "sns_trend") {
+      // Solo caster ending; commentator & weather are hidden
+      this.characters.caster.setVisible(true);
+      this.characters.caster.setEmotion(emotion);
+      this.characters.caster.setSpeakingState("speaking");
+      this.characters.commentator.setVisible(false);
+      this.characters.commentator.setSpeakingState("idle");
+      this.characters.weather.setVisible(false);
+      this.characters.weather.setSpeakingState("idle");
+      return;
+    }
+
+    // studio (or fallback)
+    for (const [key, charView] of Object.entries(this.characters)) {
+      const active = key === speaker;
+      charView.setVisible(active);
+      charView.setSpeakingState(active ? "speaking" : "idle");
+      if (active) charView.setEmotion(emotion);
+    }
+  }
+
+  applyVoiceFrame(speaker, frame) {
+    const target = this.characters[speaker];
+    if (target) target.setVoiceFrame(frame);
+  }
+
+  clearSpeaking() {
+    for (const charView of Object.values(this.characters)) {
+      charView.setVoiceFrame({ mouthOpen: false, level: 0 });
+    }
+  }
+}

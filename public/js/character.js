@@ -1,0 +1,343 @@
+const EMOTIONS = ["neutral", "happy", "serious"];
+const VARIANTS = ["base", "talk", "blink", "blink_talk"];
+const EXTENSIONS = ["webp", "png"];
+
+const SPEAKER_PALETTES = {
+  caster: {
+    hair: "#1e293b",
+    hairHighlight: "#334155",
+    suit: "#1d4ed8",
+    shirt: "#f8fafc",
+    accent: "#38bdf8",
+    skin: "#fde2c8",
+    glasses: false,
+  },
+  commentator: {
+    hair: "#334155",
+    hairHighlight: "#475569",
+    suit: "#0f766e",
+    shirt: "#e2e8f0",
+    accent: "#2dd4bf",
+    skin: "#f6d5b8",
+    glasses: true,
+  },
+  weather: {
+    hair: "#7c2d12",
+    hairHighlight: "#9a3412",
+    suit: "#ea580c",
+    shirt: "#fff7ed",
+    accent: "#fbbf24",
+    skin: "#fde6cf",
+    glasses: false,
+  },
+};
+
+function probeImage(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = async () => {
+      if (typeof img.decode === "function") {
+        try {
+          await img.decode();
+        } catch {
+          // decode() can reject on some browsers even when loaded; keep img
+        }
+      }
+      resolve(img);
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+export class CharacterView {
+  constructor(slotEl, speakerId) {
+    this.slotEl = slotEl;
+    this.speakerId = speakerId;
+    this.emotion = "neutral";
+    this.speakingState = "idle"; // "speaking" | "listening" | "idle"
+    this.mouthOpen = false;
+    this.forcedMouth = null;
+    this.isBlinking = false;
+    this.hasRasterAssets = false;
+
+    this.frames = new Map(); // key: `${emotion}:${variant}` or "idle" -> <img>
+    this.activeFrameEl = null;
+    this.blinkTimer = null;
+    this.nodTimer = null;
+
+    this._buildDom();
+    this._scheduleNextBlink();
+  }
+
+  _buildDom() {
+    this.slotEl.innerHTML = "";
+
+    const breathe = document.createElement("div");
+    breathe.className = "char-motion-breathe";
+
+    const sway = document.createElement("div");
+    sway.className = "char-motion-sway";
+
+    this.voiceLayer = document.createElement("div");
+    this.voiceLayer.className = "char-voice-layer";
+
+    this.rasterLayer = document.createElement("div");
+    this.rasterLayer.className = "char-raster-layer hidden";
+
+    this.svgLayer = document.createElement("div");
+    this.svgLayer.className = "char-svg-layer";
+    this.svgLayer.innerHTML = this._createFallbackSvg();
+
+    this.mouthClosedEl = this.svgLayer.querySelector(".svg-mouth-closed");
+    this.mouthOpenEl = this.svgLayer.querySelector(".svg-mouth-open");
+    this.eyesOpenEl = this.svgLayer.querySelector(".svg-eyes-open");
+    this.eyesClosedEl = this.svgLayer.querySelector(".svg-eyes-closed");
+    this.browsNeutralEl = this.svgLayer.querySelector(".svg-brows-neutral");
+    this.browsHappyEl = this.svgLayer.querySelector(".svg-brows-happy");
+    this.browsSeriousEl = this.svgLayer.querySelector(".svg-brows-serious");
+
+    this.voiceLayer.appendChild(this.rasterLayer);
+    this.voiceLayer.appendChild(this.svgLayer);
+    sway.appendChild(this.voiceLayer);
+    breathe.appendChild(sway);
+    this.slotEl.appendChild(breathe);
+  }
+
+  _createFallbackSvg() {
+    const p = SPEAKER_PALETTES[this.speakerId] || SPEAKER_PALETTES.caster;
+    const glassesMarkup = p.glasses
+      ? `<g stroke="#1e293b" stroke-width="2.6" fill="none">
+           <rect x="94" y="106" width="24" height="16" rx="4" />
+           <rect x="128" y="106" width="24" height="16" rx="4" />
+           <line x1="118" y1="114" x2="128" y2="114" />
+         </g>`
+      : "";
+    const hairBack =
+      this.speakerId === "commentator"
+        ? `<path d="M74 125 C72 68 174 68 172 125 L166 138 L80 138 Z" fill="${p.hair}" />`
+        : `<path d="M68 148 C64 62 182 62 178 148 L172 198 L74 198 Z" fill="${p.hair}" />`;
+
+    return `
+      <svg viewBox="0 0 246 320" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <!-- Shoulders & Suit -->
+        <path d="M36 320 C42 232 76 206 123 206 C170 206 204 232 210 320 Z" fill="${p.suit}" />
+        <path d="M96 208 L123 258 L150 208 Z" fill="${p.shirt}" />
+        <path d="M116 226 L123 262 L130 226 Z" fill="${p.accent}" />
+        <!-- Neck -->
+        <rect x="108" y="168" width="30" height="44" rx="12" fill="${p.skin}" />
+        <!-- Back Hair -->
+        ${hairBack}
+        <!-- Face -->
+        <ellipse cx="123" cy="122" rx="44" ry="52" fill="${p.skin}" />
+        <!-- Bangs -->
+        <path d="M78 112 C82 72 164 72 168 112 C152 94 134 92 123 102 C110 92 92 94 78 112 Z" fill="${p.hairHighlight}" />
+        <!-- Brows -->
+        <g class="svg-brows-neutral" stroke="${p.hair}" stroke-width="3.2" stroke-linecap="round">
+          <path d="M96 100 Q106 96 116 100" fill="none" />
+          <path d="M130 100 Q140 96 150 100" fill="none" />
+        </g>
+        <g class="svg-brows-happy hidden" stroke="${p.hair}" stroke-width="3.2" stroke-linecap="round">
+          <path d="M96 96 Q106 90 116 96" fill="none" />
+          <path d="M130 96 Q140 90 150 96" fill="none" />
+        </g>
+        <g class="svg-brows-serious hidden" stroke="${p.hair}" stroke-width="3.4" stroke-linecap="round">
+          <path d="M96 97 L116 103" fill="none" />
+          <path d="M150 97 L130 103" fill="none" />
+        </g>
+        <!-- Eyes Open -->
+        <g class="svg-eyes-open">
+          <ellipse cx="106" cy="115" rx="6" ry="7.2" fill="#0f172a" />
+          <circle cx="108" cy="112" r="2" fill="#ffffff" />
+          <ellipse cx="140" cy="115" rx="6" ry="7.2" fill="#0f172a" />
+          <circle cx="142" cy="112" r="2" fill="#ffffff" />
+        </g>
+        <!-- Eyes Closed -->
+        <g class="svg-eyes-closed hidden" stroke="#0f172a" stroke-width="3" stroke-linecap="round" fill="none">
+          <path d="M99 116 Q106 121 113 116" />
+          <path d="M133 116 Q140 121 147 116" />
+        </g>
+        ${glassesMarkup}
+        <!-- Mouth Closed -->
+        <path class="svg-mouth-closed" d="M112 146 Q123 151 134 146" stroke="#b91c1c" stroke-width="3.2" stroke-linecap="round" fill="none" />
+        <!-- Mouth Open -->
+        <ellipse class="svg-mouth-open hidden" cx="123" cy="148" rx="10" ry="7.5" fill="#991b1b" stroke="#7f1d1d" stroke-width="2" />
+      </svg>
+    `;
+  }
+
+  async _findFirstAsset(stem) {
+    for (const ext of EXTENSIONS) {
+      const img = await probeImage(`img/${stem}.${ext}`);
+      if (img) return img;
+    }
+    return null;
+  }
+
+  async preload() {
+    const tasks = [];
+
+    if (this.speakerId === "caster") {
+      tasks.push(
+        this._findFirstAsset("idle").then((img) => {
+          if (img) this._registerFrame("idle", img);
+        })
+      );
+    }
+
+    for (const emotion of EMOTIONS) {
+      for (const variant of VARIANTS) {
+        const suffix = variant === "base" ? "" : `_${variant}`;
+        const stem = `${this.speakerId}_${emotion}${suffix}`;
+        tasks.push(
+          this._findFirstAsset(stem).then((img) => {
+            if (img) this._registerFrame(`${emotion}:${variant}`, img);
+          })
+        );
+      }
+    }
+
+    await Promise.all(tasks);
+    this._render();
+  }
+
+  _registerFrame(key, img) {
+    img.className = "char-frame";
+    img.alt = `${this.speakerId} ${key}`;
+    this.rasterLayer.appendChild(img);
+    this.frames.set(key, img);
+    this.hasRasterAssets = true;
+    this.rasterLayer.classList.remove("hidden");
+    this.svgLayer.classList.add("hidden");
+  }
+
+  _resolveRasterFrame() {
+    if (!this.hasRasterAssets) return null;
+    if (this.speakingState === "idle" && this.frames.has("idle")) {
+      return this.frames.get("idle");
+    }
+
+    const mouth = this.forcedMouth !== null ? this.forcedMouth : this.mouthOpen;
+    const blink = this.isBlinking;
+
+    const variantOrder =
+      blink && mouth
+        ? ["blink_talk", "blink", "talk", "base"]
+        : blink
+          ? ["blink", "base"]
+          : mouth
+            ? ["talk", "base"]
+            : ["base"];
+
+    const emotionOrder = this.emotion === "neutral" ? ["neutral"] : [this.emotion, "neutral"];
+
+    for (const emo of emotionOrder) {
+      for (const v of variantOrder) {
+        const hit = this.frames.get(`${emo}:${v}`);
+        if (hit) return hit;
+      }
+    }
+
+    // Fallback to any loaded frame for this speaker
+    return this.frames.values().next().value || null;
+  }
+
+  _render() {
+    this.slotEl.classList.remove("emotion-neutral", "emotion-happy", "emotion-serious");
+    this.slotEl.classList.add(`emotion-${this.emotion}`);
+
+    if (this.hasRasterAssets) {
+      const nextFrame = this._resolveRasterFrame();
+      if (this.activeFrameEl && this.activeFrameEl !== nextFrame) {
+        this.activeFrameEl.classList.remove("active");
+      }
+      if (nextFrame) {
+        nextFrame.classList.add("active");
+        this.activeFrameEl = nextFrame;
+      }
+      return;
+    }
+
+    // SVG Fallback update
+    const mouth = this.forcedMouth !== null ? this.forcedMouth : this.mouthOpen;
+    this.mouthClosedEl.classList.toggle("hidden", mouth);
+    this.mouthOpenEl.classList.toggle("hidden", !mouth);
+    this.eyesOpenEl.classList.toggle("hidden", this.isBlinking);
+    this.eyesClosedEl.classList.toggle("hidden", !this.isBlinking);
+
+    this.browsNeutralEl.classList.toggle("hidden", this.emotion !== "neutral");
+    this.browsHappyEl.classList.toggle("hidden", this.emotion !== "happy");
+    this.browsSeriousEl.classList.toggle("hidden", this.emotion !== "serious");
+  }
+
+  _scheduleNextBlink() {
+    const delay = 2800 + Math.random() * 2700;
+    this.blinkTimer = setTimeout(() => {
+      this.triggerBlink(Math.random() < 0.15);
+      this._scheduleNextBlink();
+    }, delay);
+  }
+
+  triggerBlink(doubleBlink = false) {
+    this.isBlinking = true;
+    this._render();
+    setTimeout(() => {
+      this.isBlinking = false;
+      this._render();
+      if (doubleBlink) {
+        setTimeout(() => {
+          this.isBlinking = true;
+          this._render();
+          setTimeout(() => {
+            this.isBlinking = false;
+            this._render();
+          }, 115);
+        }, 110);
+      }
+    }, 130);
+  }
+
+  triggerNod() {
+    this.slotEl.classList.remove("is-nodding");
+    void this.slotEl.offsetWidth;
+    this.slotEl.classList.add("is-nodding");
+    clearTimeout(this.nodTimer);
+    this.nodTimer = setTimeout(() => {
+      this.slotEl.classList.remove("is-nodding");
+    }, 340);
+  }
+
+  setVisible(visible) {
+    this.slotEl.classList.toggle("is-visible", visible);
+  }
+
+  setEmotion(emotion) {
+    this.emotion = EMOTIONS.includes(emotion) ? emotion : "neutral";
+    this._render();
+  }
+
+  setSpeakingState(state) {
+    const prev = this.speakingState;
+    this.speakingState = state;
+    this.slotEl.classList.toggle("is-speaking", state === "speaking");
+    this.slotEl.classList.toggle("is-listening", state === "listening");
+    if (state === "speaking" && prev !== "speaking") {
+      this.triggerNod();
+    }
+    if (state !== "speaking") {
+      this.setVoiceFrame({ mouthOpen: false, level: 0 });
+    }
+    this._render();
+  }
+
+  setVoiceFrame({ mouthOpen, level }) {
+    this.mouthOpen = Boolean(mouthOpen);
+    this.voiceLayer.style.setProperty("--voice-level", Number(level || 0).toFixed(3));
+    this._render();
+  }
+
+  setForcedMouth(stateOrNull) {
+    this.forcedMouth = stateOrNull;
+    this._render();
+  }
+}

@@ -1,54 +1,160 @@
+import argparse
 import base64
 import json
 import os
 import time
 import urllib.request
-from datetime import datetime, timezone, timedelta
+import wave
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+
 import feedparser
 from google import genai
 
 OUT_DIR = "public/data"
-os.makedirs(OUT_DIR, exist_ok=True)
-
-# 1. Open-Meteoから今日の天気を取得（高松市の緯度経度・必要に応じて変更）
 WEATHER_URL = (
     "https://api.open-meteo.com/v1/forecast"
     "?latitude=34.3401&longitude=134.0434"
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
     "&timezone=Asia%2FTokyo&forecast_days=1"
 )
-with urllib.request.urlopen(WEATHER_URL) as res:
-    w_data = json.loads(res.read().decode("utf-8"))["daily"]
+NHK_RSS_URL = "https://www.nhk.or.jp/rss/news/cat0.xml"
+GOOGLE_TRENDS_RSS_URL = "https://trends.google.co.jp/trending/rss?geo=JP"
+HT_NS = "https://trends.google.com/trending/rss"
 
-def code_to_weather(code):
-    if code == 0: return ("快晴", "☀️")
-    if code in (1, 2, 3): return ("晴れ時々曇り", "⛅")
-    if code in (45, 48): return ("霧", "🌫️")
-    if code in (51, 53, 55, 61, 63, 65, 80, 81, 82): return ("雨", "☔")
-    if code in (71, 73, 75, 85, 86): return ("雪", "⛄")
-    if code in (95, 96, 99): return ("雷雨", "⛈️")
-    return ("曇り", "☁️")
+SCRIPT_MODEL = os.environ.get("SCRIPT_MODEL", "gemini-flash-latest")
+TTS_MODEL = os.environ.get("TTS_MODEL", "gemini-3.8-flash-lite-tts")
 
-w_text, w_icon = code_to_weather(w_data["weather_code"][0])
-weather_info = {
-    "text": w_text,
-    "icon": w_icon,
-    "max": round(w_data["temperature_2m_max"][0]),
-    "min": round(w_data["temperature_2m_min"][0]),
-    "rain": w_data["precipitation_probability_max"][0],
+VOICE_NAMES = {
+    "caster": "voice_u7yy7mlhbplw",  # ご指定のカスタムボイスID
+    "commentator": "voice_flflhzy6ratd",         # 落ち着いた男性ボイス
+    "weather": "Aoede",              # 明るめの女性ボイス
 }
 
-# 2. RSSから最新ニュースを3件取得
-feed = feedparser.parse("https://www.nhk.or.jp/rss/news/cat0.xml")
-headlines = "\n".join([f"- {e.title}" for e in feed.entries[:3]])
+TONE_GUIDE = {
+    "neutral": "ニュースキャスターのように聞き取りやすく落ち着いたトーンで",
+    "happy": "朝の番組らしく明るく親しみやすいトーンで",
+    "serious": "真剣で落ち着いたトーンで丁寧に",
+}
 
-# 3. Geminiで「ニュース → 討論 → お天気 → 締め」の台本JSONを生成
-client = genai.Client(
-    api_key=os.environ["GEMINI_API_KEY"],
-    http_options={"api_version": "v1beta"},
-)
-prompt = f"""
-以下のニュース見出しと天気情報から、朝の短い情報番組の台本をJSON配列で作成してください。
+SCRIPT_RESPONSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "sns_trend": {
+            "type": "OBJECT",
+            "properties": {
+                "keyword": {"type": "STRING"},
+                "summary": {"type": "STRING"},
+            },
+            "required": ["keyword", "summary"],
+        },
+        "lines": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "speaker": {
+                        "type": "STRING",
+                        "enum": ["caster", "commentator", "weather"],
+                    },
+                    "scene": {
+                        "type": "STRING",
+                        "enum": ["studio", "discussion", "weather_map", "sns_trend"],
+                    },
+                    "emotion": {
+                        "type": "STRING",
+                        "enum": ["neutral", "happy", "serious"],
+                    },
+                    "text": {"type": "STRING"},
+                },
+                "required": ["speaker", "scene", "emotion", "text"],
+            },
+        },
+    },
+    "required": ["sns_trend", "lines"],
+}
+
+
+def code_to_weather(code):
+    if code == 0:
+        return ("快晴", "☀️")
+    if code in (1, 2, 3):
+        return ("晴れ時々曇り", "⛅")
+    if code in (45, 48):
+        return ("霧", "🌫️")
+    if code in (51, 53, 55, 61, 63, 65, 80, 81, 82):
+        return ("雨", "☔")
+    if code in (71, 73, 75, 85, 86):
+        return ("雪", "⛄")
+    if code in (95, 96, 99):
+        return ("雷雨", "⛈️")
+    return ("曇り", "☁️")
+
+
+def fetch_weather():
+    with urllib.request.urlopen(WEATHER_URL, timeout=15) as res:
+        w_data = json.loads(res.read().decode("utf-8"))["daily"]
+    w_text, w_icon = code_to_weather(w_data["weather_code"][0])
+    return {
+        "text": w_text,
+        "icon": w_icon,
+        "max": round(w_data["temperature_2m_max"][0]),
+        "min": round(w_data["temperature_2m_min"][0]),
+        "rain": w_data["precipitation_probability_max"][0],
+    }
+
+
+def fetch_nhk_headlines(limit=3):
+    feed = feedparser.parse(NHK_RSS_URL)
+    return [e.title for e in feed.entries[:limit]]
+
+
+def fetch_sns_trends(limit=8):
+    """Google Trends 日本版RSSから急上昇トレンドを取得する（失敗時は空リストを返す）"""
+    try:
+        req = urllib.request.Request(
+            GOOGLE_TRENDS_RSS_URL,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as res:
+            xml_bytes = res.read()
+        root = ET.fromstring(xml_bytes)
+        trends = []
+        for item in root.findall(".//item")[:limit]:
+            title = (item.findtext("title") or "").strip()
+            if not title:
+                continue
+            traffic = (item.findtext(f"{{{HT_NS}}}approx_traffic") or "").strip()
+            news_titles = []
+            for ni in item.findall(f"{{{HT_NS}}}news_item")[:2]:
+                nt = (ni.findtext(f"{{{HT_NS}}}news_item_title") or "").strip()
+                if nt:
+                    news_titles.append(nt)
+            trends.append({
+                "keyword": title,
+                "traffic": traffic,
+                "news": news_titles,
+            })
+        return trends
+    except Exception as exc:
+        print(f"[WARN] Failed to fetch Google Trends RSS: {exc}")
+        return []
+
+
+def build_prompt(headlines_list, weather_info, trends):
+    headlines = "\n".join([f"- {t}" for t in headlines_list])
+    if trends:
+        trend_lines = []
+        for t in trends:
+            news_note = f"（関連: {' / '.join(t['news'])}）" if t["news"] else ""
+            traffic_note = f" [検索規模: {t['traffic']}]" if t["traffic"] else ""
+            trend_lines.append(f"- {t['keyword']}{traffic_note}{news_note}")
+        trends_block = "\n".join(trend_lines)
+    else:
+        trends_block = "- （取得できなかったため、季節や朝の生活にまつわる身近でポジティブな話題を1つ選んでください）"
+
+    return f"""
+以下のニュース見出し・天気情報・SNS急上昇トレンド候補から、朝の短い情報番組の台本をJSONで作成してください。
 
 【出演者】
 - caster（女性メインキャスター）：明るく進行役。生活者目線で疑問を投げかける。
@@ -59,85 +165,315 @@ prompt = f"""
 1. casterの朝の挨拶（scene: "studio"）
 2. 3件のニュースを順番に紹介。各ニュースをcasterが読み上げた直後に、casterとcommentatorで2〜3往復の短い討論・意見交換を行う（討論中は scene: "discussion"）。
 3. casterからお天気コーナーへバトンタッチし、weatherが今日の天気と服装アドバイスを伝える（scene: "weather_map"）。
-4. casterの締めの挨拶（scene: "studio"）。
+4. 【SNSトレンド＆番組の締め（scene: "sns_trend"）】
+   - casterが1人で、下記の「SNSトレンド候補」から直前のNHKニュース3件と重複せず、朝の締めにふさわしい明るめ・興味深い話題を1つ選んで紹介する（暗い事件・事故は避ける）。
+   - トピックの簡単な紹介と、caster自身のちょっとした感想を述べ、そのまま「それでは今日も良い一日をお過ごしください」等の締めの挨拶で番組を終える。
+   - ※ このコーナー（scene: "sns_trend"）ではcommentatorとの掛け合いは行わず、speakerは必ず "caster" のみにすること。
 
-【出力形式（JSON配列のみ・余計な説明不要）】
-{{"speaker": "caster"|"commentator"|"weather", "scene": "studio"|"discussion"|"weather_map", "emotion": "neutral"|"happy"|"serious", "text": "読み上げ文"}}
+【出力形式（JSONのみ・余計な説明不要）】
+{{
+  "sns_trend": {{
+    "keyword": "選んだSNSトレンドキーワード（短く）",
+    "summary": "画面パネル用の1文要約（30〜50文字程度）"
+  }},
+  "lines": [
+    {{"speaker": "caster"|"commentator"|"weather", "scene": "studio"|"discussion"|"weather_map"|"sns_trend", "emotion": "neutral"|"happy"|"serious", "text": "読み上げ文"}}
+  ]
+}}
 
 【ルール】
 - 1セリフはテンポよく1〜2文（40〜80文字程度）に収めること。
 - 単なる相槌ではなく、討論では異なる視点や具体的な論点を1つ入れること。
 - 事件・事故・暗い話題は必ず emotion を "serious" にすること。
+- scene: "sns_trend" のセリフは1〜2個にまとめ、speaker は必ず "caster" にすること。
 
 ニュース:
 {headlines}
 
 今日の天気:
 天気={weather_info['text']}, 最高気温={weather_info['max']}℃, 最低気温={weather_info['min']}℃, 降水確率={weather_info['rain']}%
+
+SNSトレンド候補（Google Trends JP）:
+{trends_block}
 """
 
-res = client.models.generate_content(
-    model="gemini-2.5-flash",
-    contents=prompt,
-    config={"response_mime_type": "application/json"},
-)
-lines = json.loads(res.text)
 
-# 4. Gemini 3.8 Flash-Lite TTS（Interactions API）で各セリフをWAVに変換
-VOICE_NAMES = {
-    "caster": "voice_u7yy7mlhbplw", # ご指定のカスタムボイスID
-    "commentator": "Charon",        # 落ち着いた男性ボイス
-    "weather": "Aoede",             # 明るめの女性ボイス
-}
+def _job_state_name(job):
+    state = getattr(job, "state", "")
+    return str(state).split(".")[-1].upper()
 
-TONE_GUIDE = {
-    "neutral": "ニュースキャスターのように聞き取りやすく落ち着いたトーンで",
-    "happy": "朝の番組らしく明るく親しみやすいトーンで",
-    "serious": "真剣で落ち着いたトーンで丁寧に",
-}
 
-def make_audio():
-    for i, item in enumerate(lines):
-        filename = f"{i:02d}.wav"
-        voice_name = VOICE_NAMES.get(item["speaker"], "Kore")
-        style = TONE_GUIDE.get(item["emotion"], TONE_GUIDE["neutral"])
+def _wait_batch_job(client, job_name, timeout_sec, poll_sec):
+    deadline = time.monotonic() + timeout_sec
+    while True:
+        job = client.batches.get(name=job_name)
+        state = _job_state_name(job)
+        print(f"[BATCH] {job_name} state={state}")
+        if state == "SUCCEEDED":
+            return job
+        if state in ("FAILED", "CANCELLED", "EXPIRED"):
+            err = getattr(job, "error", None)
+            raise RuntimeError(f"Batch job {job_name} ended with {state}: {err}")
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Batch job {job_name} timed out after {timeout_sec}s")
+        time.sleep(poll_sec)
 
-        interaction = client.interactions.create(
-            model="gemini-3.8-flash-lite-tts",
-            input=[{
-                "type": "user_input",
-                "content": [{
-                    "type": "text",
-                    "text": item["text"],
-                    "annotations": [{
-                        "type": "speech_metadata",
-                        "style": style,
-                    }],
+
+def _extract_script_from_batch_job(job):
+    dest = getattr(job, "dest", None)
+    inlined = getattr(dest, "inlined_responses", None) if dest else None
+    if inlined:
+        first = inlined[0]
+        resp = getattr(first, "response", None) or (first.get("response") if isinstance(first, dict) else None)
+        if resp is not None:
+            text = getattr(resp, "text", None)
+            if text:
+                return json.loads(text)
+            candidates = getattr(resp, "candidates", None) or (resp.get("candidates") if isinstance(resp, dict) else None)
+            if candidates:
+                parts = getattr(candidates[0].content, "parts", None) or candidates[0]["content"]["parts"]
+                part_text = getattr(parts[0], "text", None) or parts[0].get("text")
+                if part_text:
+                    return json.loads(part_text)
+    raise RuntimeError("Could not extract script JSON from batch job response")
+
+
+def generate_script_realtime(client, prompt):
+    res = client.models.generate_content(
+        model=SCRIPT_MODEL,
+        contents=prompt,
+        config={
+            "response_mime_type": "application/json",
+            "response_schema": SCRIPT_RESPONSE_SCHEMA,
+        },
+    )
+    return json.loads(res.text)
+
+
+def generate_script(client, prompt, mode, timeout_sec, poll_sec):
+    if mode == "batch":
+        try:
+            ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            job = client.batches.create(
+                model=SCRIPT_MODEL,
+                src=[{
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "config": {
+                        "response_mime_type": "application/json",
+                        "response_schema": SCRIPT_RESPONSE_SCHEMA,
+                    },
+                }],
+                config={"display_name": f"news-script-{ts}"},
+            )
+            print(f"[BATCH] Script job created: {job.name} (model={SCRIPT_MODEL})")
+            done_job = _wait_batch_job(client, job.name, timeout_sec, poll_sec)
+            data = _extract_script_from_batch_job(done_job)
+        except Exception as exc:
+            print(f"[WARN] Batch script generation failed ({exc}); falling back to realtime.")
+            data = generate_script_realtime(client, prompt)
+    else:
+        data = generate_script_realtime(client, prompt)
+
+    lines = data.get("lines", [])
+    for item in lines:
+        if item.get("scene") == "sns_trend":
+            item["speaker"] = "caster"
+    sns_trend = data.get("sns_trend") or {"keyword": "", "summary": ""}
+    return sns_trend, lines
+
+
+def _write_audio_bytes(audio_bytes, out_path):
+    if audio_bytes[:4] == b"RIFF":
+        with open(out_path, "wb") as f:
+            f.write(audio_bytes)
+        return
+    # Raw PCM fallback (Gemini TTS default: 16-bit mono 24kHz)
+    with wave.open(out_path, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(24000)
+        wf.writeframes(audio_bytes)
+
+
+def synthesize_line_realtime(client, item, out_path):
+    voice_name = VOICE_NAMES.get(item["speaker"], "Kore")
+    style = TONE_GUIDE.get(item["emotion"], TONE_GUIDE["neutral"])
+
+    interaction = client.interactions.create(
+        model=TTS_MODEL,
+        input=[{
+            "type": "user_input",
+            "content": [{
+                "type": "text",
+                "text": item["text"],
+                "annotations": [{
+                    "type": "speech_metadata",
+                    "style": style,
                 }],
             }],
-            response_format={"type": "audio"},
-            generation_config={
-                "speech_config": [
-                    {"voice": voice_name},
-                ]
-            },
+        }],
+        response_format={"type": "audio"},
+        generation_config={
+            "speech_config": [
+                {"voice": voice_name},
+            ]
+        },
+    )
+    audio_bytes = base64.b64decode(interaction.output_audio.data)
+    _write_audio_bytes(audio_bytes, out_path)
+
+
+def _extract_audio_b64_from_batch_record(record):
+    resp = record.get("response") or {}
+    candidates = resp.get("candidates") or []
+    if not candidates:
+        return None
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    for part in parts:
+        inline = part.get("inlineData") or part.get("inline_data") or {}
+        if inline.get("data"):
+            return inline["data"]
+    return None
+
+
+def synthesize_lines_batch(client, lines, timeout_sec, poll_sec):
+    jsonl_path = os.path.join(OUT_DIR, "_tts_batch_input.jsonl")
+    completed = set()
+    try:
+        with open(jsonl_path, "w", encoding="utf-8") as f:
+            for i, item in enumerate(lines):
+                voice_name = VOICE_NAMES.get(item["speaker"], "Kore")
+                style = TONE_GUIDE.get(item["emotion"], TONE_GUIDE["neutral"])
+                entry = {
+                    "key": f"{i:02d}",
+                    "request": {
+                        "contents": [{
+                            "role": "user",
+                            "parts": [{"text": f"{style}読み上げてください: {item['text']}"}],
+                        }],
+                        "generation_config": {
+                            "response_modalities": ["AUDIO"],
+                            "speech_config": {
+                                "voice_config": {
+                                    "prebuilt_voice_config": {"voice_name": voice_name}
+                                }
+                            },
+                        },
+                    },
+                }
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+        try:
+            uploaded = client.files.upload(file=jsonl_path, config={"mime_type": "jsonl"})
+        except Exception:
+            uploaded = client.files.upload(file=jsonl_path, config={"mime_type": "text/plain"})
+
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        job = client.batches.create(
+            model=TTS_MODEL,
+            src=uploaded.name,
+            config={"display_name": f"news-tts-{ts}"},
         )
+        print(f"[BATCH] TTS job created: {job.name} (model={TTS_MODEL}, lines={len(lines)})")
+        done_job = _wait_batch_job(client, job.name, timeout_sec, poll_sec)
 
-        # Base64デコードしてそのままWAVファイルとして保存
-        with open(f"{OUT_DIR}/{filename}", "wb") as f:
-            f.write(base64.b64decode(interaction.output_audio.data))
+        dest = getattr(done_job, "dest", None)
+        file_name = getattr(dest, "file_name", None) if dest else None
+        if not file_name:
+            raise RuntimeError("TTS batch job completed without dest.file_name")
 
+        raw_bytes = client.files.download(file=file_name)
+        raw_text = raw_bytes.decode("utf-8") if isinstance(raw_bytes, (bytes, bytearray)) else str(raw_bytes)
+        for line_str in raw_text.splitlines():
+            if not line_str.strip():
+                continue
+            rec = json.loads(line_str)
+            key = rec.get("key")
+            b64 = _extract_audio_b64_from_batch_record(rec)
+            if key is not None and b64:
+                idx = int(key)
+                out_path = os.path.join(OUT_DIR, f"{idx:02d}.wav")
+                _write_audio_bytes(base64.b64decode(b64), out_path)
+                completed.add(idx)
+    except Exception as exc:
+        print(f"[WARN] Batch TTS failed ({exc}); remaining lines will fall back to realtime.")
+    finally:
+        if os.path.exists(jsonl_path):
+            os.remove(jsonl_path)
+    return completed
+
+
+def make_audio(client, lines, mode, timeout_sec, poll_sec):
+    completed = set()
+    if mode == "batch":
+        completed = synthesize_lines_batch(client, lines, timeout_sec, poll_sec)
+
+    for i, item in enumerate(lines):
+        filename = f"{i:02d}.wav"
+        out_path = os.path.join(OUT_DIR, filename)
+        if i not in completed:
+            synthesize_line_realtime(client, item, out_path)
+            time.sleep(1.0)
         item["audio"] = f"data/{filename}"
-        time.sleep(1.0)
 
-make_audio()
 
-# 5. script.json に保存
-jst = timezone(timedelta(hours=9))
-program = {
-    "id": datetime.now(jst).strftime("%Y%m%d-%H%M"),
-    "weather": weather_info,
-    "lines": lines,
-}
-with open(f"{OUT_DIR}/script.json", "w", encoding="utf-8") as f:
-    json.dump(program, f, ensure_ascii=False, indent=2)
+def parse_args():
+    parser = argparse.ArgumentParser(description="Generate daily AI news script and WAV audio.")
+    parser.add_argument(
+        "--mode",
+        choices=["realtime", "batch"],
+        default=os.environ.get("EXECUTION_MODE", "realtime"),
+        help="realtime for immediate dev execution, batch for 50%%-off Gemini Batch API",
+    )
+    parser.add_argument(
+        "--batch-timeout",
+        type=int,
+        default=int(os.environ.get("BATCH_TIMEOUT_SEC", "2700")),
+        help="Max seconds to wait for a batch job before falling back to realtime",
+    )
+    parser.add_argument(
+        "--batch-poll",
+        type=int,
+        default=int(os.environ.get("BATCH_POLL_SEC", "15")),
+        help="Polling interval in seconds for batch jobs",
+    )
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+    os.makedirs(OUT_DIR, exist_ok=True)
+
+    print(f"[INFO] mode={args.mode}, script_model={SCRIPT_MODEL}, tts_model={TTS_MODEL}")
+    weather_info = fetch_weather()
+    headline_list = fetch_nhk_headlines(limit=3)
+    trends = fetch_sns_trends(limit=8)
+
+    client = genai.Client(
+        api_key=os.environ["GEMINI_API_KEY"],
+        http_options={"api_version": "v1beta"},
+    )
+
+    prompt = build_prompt(headline_list, weather_info, trends)
+    sns_trend, lines = generate_script(client, prompt, args.mode, args.batch_timeout, args.batch_poll)
+    make_audio(client, lines, args.mode, args.batch_timeout, args.batch_poll)
+
+    jst = timezone(timedelta(hours=9))
+    program = {
+        "id": datetime.now(jst).strftime("%Y%m%d-%H%M"),
+        "weather": weather_info,
+        "headlines": headline_list,
+        "sns_trend": {
+            "keyword": sns_trend.get("keyword", ""),
+            "summary": sns_trend.get("summary", ""),
+            "source": "Google Trends JP",
+        },
+        "lines": lines,
+    }
+    with open(os.path.join(OUT_DIR, "script.json"), "w", encoding="utf-8") as f:
+        json.dump(program, f, ensure_ascii=False, indent=2)
+    print(f"[INFO] Generated {len(lines)} lines -> {OUT_DIR}/script.json")
+
+
+if __name__ == "__main__":
+    main()
