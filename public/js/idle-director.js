@@ -1,13 +1,13 @@
 const ACTION_SCRIPTS = {
   panic: [
     { frame: 2, ms: 750 },
-    { frame: 3, ms: 500 },
-    { frame: 4, ms: 500 },
     { frame: 3, ms: 420 },
-    { frame: 4, ms: 420 },
-    { frame: 5, ms: 950, cssClass: "idle-shake" },
-    { frame: 6, ms: 1100 },
-    { frame: 1, ms: 1000 },
+    { frame: 4, ms: 380 },
+    { frame: 5, ms: 380 },
+    { frame: 4, ms: 360 },
+    { frame: 5, ms: 420 },
+    { frame: 6, ms: 1150, cssClass: "idle-shake" },
+    { frame: 1, ms: 950 },
   ],
 };
 
