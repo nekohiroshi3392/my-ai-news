@@ -634,6 +634,10 @@ html, body {
   opacity: 1;
 }
 
+.char-slot.is-soft-transition .char-frame {
+  transition: opacity 0.22s ease;
+}
+
 /* Built-in SVG Fallback Avatar */
 .char-svg-layer {
   position: absolute;

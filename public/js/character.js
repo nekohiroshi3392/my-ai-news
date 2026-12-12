@@ -76,6 +76,7 @@ export class CharacterView {
     this.activeFrameEl = null;
     this.blinkTimer = null;
     this.nodTimer = null;
+    this.softTransitionTimer = null;
 
     this._buildDom();
     this._scheduleNextBlink();
@@ -283,11 +284,23 @@ export class CharacterView {
     return Array.from(this.idleActions.keys());
   }
 
-  setIdleActionFrame(actionName, frameNumber, cssClass = "") {
+  _triggerSoftTransition(ms = 260) {
+    this.slotEl.classList.add("is-soft-transition");
+    clearTimeout(this.softTransitionTimer);
+    this.softTransitionTimer = setTimeout(() => {
+      this.slotEl.classList.remove("is-soft-transition");
+    }, ms);
+  }
+
+  setIdleActionFrame(actionName, frameNumber, cssClass = "", { soft = false } = {}) {
     const map = this.idleActions.get(actionName);
     if (!map) return false;
     const img = map.get(frameNumber);
     if (!img) return false;
+
+    if (soft || !this.activeActionFrameEl) {
+      this._triggerSoftTransition(260);
+    }
 
     if (this.activeActionCssClass) {
       this.slotEl.classList.remove(this.activeActionCssClass);
@@ -303,12 +316,18 @@ export class CharacterView {
     return true;
   }
 
-  clearIdleAction() {
+  clearIdleAction({ soft = true } = {}) {
     if (this.activeActionCssClass) {
       this.slotEl.classList.remove(this.activeActionCssClass);
       this.activeActionCssClass = "";
     }
     if (this.activeActionFrameEl) {
+      if (soft) {
+        this._triggerSoftTransition(260);
+      } else {
+        clearTimeout(this.softTransitionTimer);
+        this.slotEl.classList.remove("is-soft-transition");
+      }
       this.activeActionFrameEl = null;
       this._render();
     }

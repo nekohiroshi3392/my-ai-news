@@ -81,7 +81,7 @@ export class IdleDirector {
     this.scheduleTimer = null;
     this.stepTimer = null;
     for (const charView of Object.values(this.stage.characters)) {
-      charView.clearIdleAction();
+      charView.clearIdleAction({ soft: false });
     }
   }
 
@@ -103,7 +103,7 @@ export class IdleDirector {
     const runStep = () => {
       if (runId !== this.activeRunId) return;
       if (stepIdx >= script.length) {
-        charView.clearIdleAction();
+        charView.clearIdleAction({ soft: true });
         this.playing = false;
         if (this.enabled) this._scheduleNext();
         return;
