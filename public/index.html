@@ -14,6 +14,22 @@
       <div class="bg-glow bg-glow-secondary"></div>
     </div>
 
+    <!-- Studio 16:9 Coordinate-Locked Canvas (Full-Viewport Background + Desk + Characters) -->
+    <div id="studio-canvas">
+      <img id="studio-bg-img" class="studio-bg-img hidden" alt="" />
+      <div id="studio-scene-tint" aria-hidden="true"></div>
+
+      <div id="character-stage">
+        <div id="slot-commentator" class="char-slot" data-speaker="commentator"></div>
+        <div id="slot-caster" class="char-slot" data-speaker="caster"></div>
+        <div id="slot-weather" class="char-slot" data-speaker="weather"></div>
+      </div>
+
+      <div id="studio-desk" aria-hidden="true">
+        <div class="desk-trim"></div>
+      </div>
+    </div>
+
     <header id="top-bar">
       <div class="brand-group">
         <div class="brand-badge">
@@ -95,21 +111,6 @@
         </div>
       </section>
 
-      <!-- Studio 16:9 Coordinate-Locked Canvas (Background + Desk + Characters) -->
-      <div id="studio-canvas">
-        <img id="studio-bg-img" class="studio-bg-img hidden" alt="" />
-        <div id="studio-scene-tint" aria-hidden="true"></div>
-
-        <div id="character-stage">
-          <div id="slot-commentator" class="char-slot" data-speaker="commentator"></div>
-          <div id="slot-caster" class="char-slot" data-speaker="caster"></div>
-          <div id="slot-weather" class="char-slot" data-speaker="weather"></div>
-        </div>
-
-        <div id="studio-desk" aria-hidden="true">
-          <div class="desk-trim"></div>
-        </div>
-      </div>
     </main>
 
     <footer id="broadcast-footer">

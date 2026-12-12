@@ -234,6 +234,7 @@ html, body {
   flex: 1;
   width: 100%;
   min-height: 0;
+  pointer-events: none;
 }
 
 /* ===== Info Panels (Wireframe Right-Side + Weather Left-Side) ===== */
@@ -243,7 +244,7 @@ html, body {
   right: clamp(12px, 1.8vw, 28px);
   top: 44%;
   transform: translateY(-50%);
-  width: clamp(275px, 28vw, 430px);
+  width: clamp(240px, 27vw, 430px);
   padding: clamp(14px, 2.2vh, 22px);
   border-radius: 16px;
   background: var(--surface);
@@ -497,7 +498,7 @@ html, body {
 
 .char-slot {
   position: absolute;
-  bottom: 39.2%;
+  bottom: 37.8%;
   transform: translateX(-50%) scale(0.97);
   opacity: 0;
   transition:
@@ -509,14 +510,14 @@ html, body {
 
 #slot-commentator {
   left: 17.4%;
-  bottom: 39.2%;
+  bottom: 37.8%;
   height: 49.5%;
   width: 23.5%;
 }
 
 #slot-caster {
   left: 42.3%;
-  bottom: 39.2%;
+  bottom: 37.8%;
   height: 47%;
   width: 39%;
 }
