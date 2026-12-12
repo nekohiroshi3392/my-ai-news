@@ -26,9 +26,9 @@ SCRIPT_MODEL = os.environ.get("SCRIPT_MODEL", "gemini-flash-latest")
 TTS_MODEL = os.environ.get("TTS_MODEL", "gemini-3.8-flash-lite-tts")
 
 VOICE_NAMES = {
-    "caster": "voice_u7yy7mlhbplw",  # ご指定のカスタムボイスID
-    "commentator": "voice_flflhzy6ratd",         # 落ち着いた男性ボイス
-    "weather": "Aoede",              # 明るめの女性ボイス
+    "caster": "voice_u7yy7mlhbplw",       # ご指定のカスタムボイスID
+    "commentator": "voice_t3b7abz7e67g",  # 落ち着いた男性ボイス
+    "weather": "Aoede",                   # 明るめの女性ボイス
 }
 
 TONE_GUIDE = {
