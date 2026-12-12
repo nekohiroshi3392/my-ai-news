@@ -2,6 +2,12 @@ const EMOTIONS = ["neutral", "happy", "serious"];
 const VARIANTS = ["base", "talk", "blink", "blink_talk"];
 const EXTENSIONS = ["webp", "png"];
 
+const SPEAKER_JP_NAMES = {
+  caster: "キャスター",
+  commentator: "コメンテーター",
+  weather: "お天気",
+};
+
 const SPEAKER_PALETTES = {
   caster: {
     hair: "#1e293b",
@@ -46,7 +52,7 @@ function probeImage(url) {
       resolve(img);
     };
     img.onerror = () => resolve(null);
-    img.src = url;
+    img.src = encodeURI(url);
   });
 }
 
@@ -192,6 +198,21 @@ export class CharacterView {
         tasks.push(
           this._findFirstAsset(stem).then((img) => {
             if (img) this._registerFrame(`${emotion}:${variant}`, img);
+          })
+        );
+      }
+    }
+
+    const jpName = SPEAKER_JP_NAMES[this.speakerId];
+    if (jpName) {
+      for (const variant of VARIANTS) {
+        const suffix = variant === "base" ? "" : `_${variant}`;
+        const jpStem = `${jpName}${suffix}`;
+        tasks.push(
+          this._findFirstAsset(jpStem).then((img) => {
+            if (img && !this.frames.has(`neutral:${variant}`)) {
+              this._registerFrame(`neutral:${variant}`, img);
+            }
           })
         );
       }

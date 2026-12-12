@@ -45,6 +45,7 @@ export class BroadcastStage {
     this.telopEl = document.getElementById("telop");
     this.progressBarEl = document.getElementById("progress-bar");
     this.tickerContentEl = document.getElementById("ticker-content");
+    this.studioBgImgEl = document.getElementById("studio-bg-img");
 
     this.characters = {
       caster: new CharacterView(document.getElementById("slot-caster"), "caster"),
@@ -55,8 +56,35 @@ export class BroadcastStage {
     this._startClock();
   }
 
+  async _loadStudioBackground() {
+    if (!this.studioBgImgEl) return;
+    const candidates = [
+      "img/bg_studio.webp",
+      "img/bg_studio.png",
+      "img/スタジオ背景.webp",
+      "img/スタジオ背景.png",
+    ];
+    for (const path of candidates) {
+      const ok = await new Promise((resolve) => {
+        const probe = new Image();
+        probe.onload = () => resolve(true);
+        probe.onerror = () => resolve(false);
+        probe.src = encodeURI(path);
+      });
+      if (ok) {
+        this.studioBgImgEl.src = encodeURI(path);
+        this.studioBgImgEl.classList.remove("hidden");
+        this.appEl.classList.add("has-studio-bg");
+        return;
+      }
+    }
+  }
+
   async preloadAssets() {
-    await Promise.all(Object.values(this.characters).map((c) => c.preload()));
+    await Promise.all([
+      this._loadStudioBackground(),
+      ...Object.values(this.characters).map((c) => c.preload()),
+    ]);
   }
 
   _startClock() {
@@ -169,22 +197,27 @@ export class BroadcastStage {
     const pct = total > 0 ? Math.round(((index + 1) / total) * 100) : 0;
     this.progressBarEl.style.width = `${pct}%`;
 
-    if (scene === "discussion") {
+    if (scene === "studio" || scene === "discussion") {
       this.characters.caster.setVisible(true);
       this.characters.commentator.setVisible(true);
       this.characters.weather.setVisible(false);
+      this.characters.weather.setSpeakingState("idle");
 
       this.characters.caster.setSpeakingState(speaker === "caster" ? "speaking" : "listening");
       this.characters.commentator.setSpeakingState(
         speaker === "commentator" ? "speaking" : "listening"
       );
-      this.characters[speaker].setEmotion(emotion);
+      if (speaker === "caster" || speaker === "commentator") {
+        this.characters[speaker].setEmotion(emotion);
+      }
       return;
     }
 
     if (scene === "weather_map") {
       this.characters.caster.setVisible(false);
+      this.characters.caster.setSpeakingState("idle");
       this.characters.commentator.setVisible(false);
+      this.characters.commentator.setSpeakingState("idle");
       this.characters.weather.setVisible(true);
       this.characters.weather.setEmotion(emotion);
       this.characters.weather.setSpeakingState("speaking");
@@ -201,14 +234,6 @@ export class BroadcastStage {
       this.characters.weather.setVisible(false);
       this.characters.weather.setSpeakingState("idle");
       return;
-    }
-
-    // studio (or fallback)
-    for (const [key, charView] of Object.entries(this.characters)) {
-      const active = key === speaker;
-      charView.setVisible(active);
-      charView.setSpeakingState(active ? "speaking" : "idle");
-      if (active) charView.setEmotion(emotion);
     }
   }
 
