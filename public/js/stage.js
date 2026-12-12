@@ -180,7 +180,8 @@ export class BroadcastStage {
     this.characters.caster.setEmotion("neutral");
     this.characters.caster.setSpeakingState("idle");
 
-    this.characters.commentator.setVisible(false);
+    this.characters.commentator.setVisible(true);
+    this.characters.commentator.setEmotion("neutral");
     this.characters.commentator.setSpeakingState("idle");
 
     this.characters.weather.setVisible(false);
@@ -225,12 +226,12 @@ export class BroadcastStage {
     }
 
     if (scene === "sns_trend") {
-      // Solo caster ending; commentator & weather are hidden
+      // Caster leads the SNS trend wrap-up while commentator stays seated listening
       this.characters.caster.setVisible(true);
       this.characters.caster.setEmotion(emotion);
       this.characters.caster.setSpeakingState("speaking");
-      this.characters.commentator.setVisible(false);
-      this.characters.commentator.setSpeakingState("idle");
+      this.characters.commentator.setVisible(true);
+      this.characters.commentator.setSpeakingState("listening");
       this.characters.weather.setVisible(false);
       this.characters.weather.setSpeakingState("idle");
       return;
