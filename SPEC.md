@@ -25,6 +25,7 @@
 - **SNSトレンド取得:** Google Trends 日本版 RSS（`https://trends.google.co.jp/trending/rss?geo=JP` / APIキー不要）
 - **台本生成:** Gemini API（`SCRIPT_MODEL` 環境変数で指定可能、デフォルト `gemini-flash-latest` / `response_schema` による構造化JSON出力）
   - **番組構成:** `studio`（挨拶） → NHKニュース3件＋討論（`discussion`） → `weather_map`（天気） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
+  - **誤読対策:** 画面字幕用の `text` と音声合成専用の `reading` を分離出力し、さらに `PRONUNCIATION_DICT` / `normalize_reading()` で固有名詞・略語・記号を正規化
 - **音声生成:** Gemini 3.8 Flash-Lite TTS（`TTS_MODEL` 環境変数で指定可能、デフォルト `gemini-3.8-flash-lite-tts`）
   - **出力形式:** WAVファイル（`public/data/00.wav`, `01.wav`...）
 - **実行モード (`--mode` / `EXECUTION_MODE`):**

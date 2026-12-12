@@ -2,6 +2,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import time
 import urllib.request
 import wave
@@ -37,6 +38,38 @@ TONE_GUIDE = {
     "serious": "真剣で落ち着いたトーンで丁寧に",
 }
 
+# TTS読み間違い防止用の固定読み替え辞書（必要に応じて追記可能）
+# ※「上方」単体は「上方修正（じょうほうしゅうせい）」があるため熟語単位で登録
+PRONUNCIATION_DICT = {
+    "上方演芸": "かみがたえんげい",
+    "上方落語": "かみがたらくご",
+    "上方漫才": "かみがたまんざい",
+}
+
+PRONUNCIATION_REGEX_RULES = [
+    (re.compile(r"(?<![A-Za-z])AI(?![A-Za-z])"), "エーアイ"),
+    (re.compile(r"(?<![A-Za-z])SNS(?![A-Za-z])"), "エスエヌエス"),
+    (re.compile(r"(?<![A-Za-z])NHK(?![A-Za-z])"), "エヌエイチケー"),
+    (re.compile(r"(?<![A-Za-z])GDP(?![A-Za-z])"), "ジーディーピー"),
+    (re.compile(r"(?<![A-Za-z])IT(?![A-Za-z])"), "アイティー"),
+    (re.compile(r"℃"), "度"),
+    (re.compile(r"[%％]"), "パーセント"),
+    (re.compile(r"[#＃]"), ""),
+]
+
+
+def normalize_reading(text):
+    """TTS送信前に固有名詞・略語・記号を安全な読みへ正規化する"""
+    if not text:
+        return ""
+    result = text
+    for src in sorted(PRONUNCIATION_DICT, key=len, reverse=True):
+        result = result.replace(src, PRONUNCIATION_DICT[src])
+    for pattern, repl in PRONUNCIATION_REGEX_RULES:
+        result = pattern.sub(repl, result)
+    return result.strip()
+
+
 SCRIPT_RESPONSE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -66,8 +99,9 @@ SCRIPT_RESPONSE_SCHEMA = {
                         "enum": ["neutral", "happy", "serious"],
                     },
                     "text": {"type": "STRING"},
+                    "reading": {"type": "STRING"},
                 },
-                "required": ["speaker", "scene", "emotion", "text"],
+                "required": ["speaker", "scene", "emotion", "text", "reading"],
             },
         },
     },
@@ -177,7 +211,7 @@ def build_prompt(headlines_list, weather_info, trends):
     "summary": "画面パネル用の1文要約（30〜50文字程度）"
   }},
   "lines": [
-    {{"speaker": "caster"|"commentator"|"weather", "scene": "studio"|"discussion"|"weather_map"|"sns_trend", "emotion": "neutral"|"happy"|"serious", "text": "読み上げ文"}}
+    {{"speaker": "caster"|"commentator"|"weather", "scene": "studio"|"discussion"|"weather_map"|"sns_trend", "emotion": "neutral"|"happy"|"serious", "text": "画面字幕用の自然な日本語文", "reading": "音声合成用の読み上げ文"}}
   ]
 }}
 
@@ -186,6 +220,12 @@ def build_prompt(headlines_list, weather_info, trends):
 - 単なる相槌ではなく、討論では異なる視点や具体的な論点を1つ入れること。
 - 事件・事故・暗い話題は必ず emotion を "serious" にすること。
 - scene: "sns_trend" のセリフは1〜2個にまとめ、speaker は必ず "caster" にすること。
+- text は画面テロップ用の自然な表記（漢字・英字・記号可）、reading は音声合成（TTS）専用の表記にすること。
+- reading 作成ルール（全文をひらがなにするとイントネーションが崩れるため、誤読されやすい部分だけ開くこと）：
+  1. 固有名詞・人名・地名・文化用語で誤読されやすい漢字はひらがな・カタカナにする（例：上方演芸→かみがたえんげい、高松市→たかまつし）。
+  2. 読みが複数ある同形異音語は文脈に合わせてひらがなにする（例：今日→きょう、行う→おこなう、市場→しじょう、人気→にんき、1日→ついたち/いちにち、日本→にほん、〜中→ちゅう/じゅう、風→かぜ/ふう）。
+  3. 英略語・数値と単位は読み仮名にし、ハッシュタグ「#」等の記号は除く（例：AI→エーアイ、SNS→エスエヌエス、14℃→じゅうよんど、20%→にじゅっぱーせんと）。
+  4. 息継ぎ・文節の切れ目に自然な読点「、」を入れること。
 
 ニュース:
 {headlines}
@@ -298,6 +338,7 @@ def _write_audio_bytes(audio_bytes, out_path):
 def synthesize_line_realtime(client, item, out_path):
     voice_name = VOICE_NAMES.get(item["speaker"], "Kore")
     style = TONE_GUIDE.get(item["emotion"], TONE_GUIDE["neutral"])
+    spoken_text = normalize_reading(item.get("reading") or item["text"])
     print(f"[TTS] speaker={item['speaker']} voice={voice_name} -> {out_path}")
 
     interaction = client.interactions.create(
@@ -306,7 +347,7 @@ def synthesize_line_realtime(client, item, out_path):
             "type": "user_input",
             "content": [{
                 "type": "text",
-                "text": item["text"],
+                "text": spoken_text,
                 "annotations": [{
                     "type": "speech_metadata",
                     "style": style,
@@ -345,12 +386,13 @@ def synthesize_lines_batch(client, lines, timeout_sec, poll_sec):
             for i, item in enumerate(lines):
                 voice_name = VOICE_NAMES.get(item["speaker"], "Kore")
                 style = TONE_GUIDE.get(item["emotion"], TONE_GUIDE["neutral"])
+                spoken_text = normalize_reading(item.get("reading") or item["text"])
                 entry = {
                     "key": f"{i:02d}",
                     "request": {
                         "contents": [{
                             "role": "user",
-                            "parts": [{"text": f"{style}読み上げてください: {item['text']}"}],
+                            "parts": [{"text": f"{style}読み上げてください: {spoken_text}"}],
                         }],
                         "generation_config": {
                             "response_modalities": ["AUDIO"],
