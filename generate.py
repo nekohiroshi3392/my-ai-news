@@ -27,7 +27,7 @@ TTS_MODEL = os.environ.get("TTS_MODEL", "gemini-3.8-flash-lite-tts")
 
 VOICE_NAMES = {
     "caster": "voice_u7yy7mlhbplw",       # ご指定のカスタムボイスID
-    "commentator": "voice_t3b7abz7e67g",  # 落ち着いた男性ボイス
+    "commentator": "voice_flflhzy6ratd",  # 落ち着いた男性ボイス
     "weather": "Aoede",                   # 明るめの女性ボイス
 }
 
@@ -298,6 +298,7 @@ def _write_audio_bytes(audio_bytes, out_path):
 def synthesize_line_realtime(client, item, out_path):
     voice_name = VOICE_NAMES.get(item["speaker"], "Kore")
     style = TONE_GUIDE.get(item["emotion"], TONE_GUIDE["neutral"])
+    print(f"[TTS] speaker={item['speaker']} voice={voice_name} -> {out_path}")
 
     interaction = client.interactions.create(
         model=TTS_MODEL,
