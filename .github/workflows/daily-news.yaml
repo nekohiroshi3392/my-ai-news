@@ -11,9 +11,21 @@ on:
         options:
           - realtime
           - batch
+      slot:
+        description: 'Broadcast slot (auto: infer from JST time)'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - morning
+          - noon
+          - midnight
   schedule:
-    # 実運用で batch モードに切り替える場合は、完了待ちを見込んで cron を少し早めるのがおすすめ（例: '10 21 * * *' = 6:10 JST）
-    - cron: '40 21 * * *' # UTC 21:40 = 日本時間 翌朝 6:40
+    # 各放送の15分前に生成＆デプロイし、フロント側の scheduled_at 判定で定刻ぴったりに自動再生開始
+    - cron: '45 14 * * *' # UTC 14:45 = 毎日 23:45 JST → 0:00 JST 放送
+    - cron: '45 22 * * *' # UTC 22:45 = 毎日 07:45 JST → 平日のみ 8:00 JST 放送（土日祝はスキップ）
+    - cron: '45 2 * * *'  # UTC 02:45 = 毎日 11:45 JST → 土日祝のみ 12:00 JST 放送（平日はスキップ）
 
 permissions:
   contents: read
@@ -23,6 +35,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.schedule_check.outputs.should_run }}
     steps:
       - uses: actions/checkout@v4
 
@@ -30,25 +44,43 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Check broadcast schedule (weekday vs weekend/JP holiday)
+        id: schedule_check
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
+          BROADCAST_SLOT: ${{ github.event.inputs.slot || 'auto' }}
+        run: |
+          pip install jpholiday
+          python generate.py --check-schedule
+
       - name: Install dependencies
+        if: steps.schedule_check.outputs.should_run == 'true'
         run: pip install -r requirements.txt
 
       - name: Generate news script and audio
+        if: steps.schedule_check.outputs.should_run == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           # 本番バッチ運用へ切り替える際は 'realtime' を 'batch' に変更してください
           EXECUTION_MODE: ${{ github.event.inputs.mode || 'realtime' }}
           SCRIPT_MODEL: ${{ vars.SCRIPT_MODEL || 'gemini-flash-latest' }}
           TTS_MODEL: ${{ vars.TTS_MODEL || 'gemini-3.8-flash-lite-tts' }}
+          TTS_MIN_INTERVAL_SEC: ${{ vars.TTS_MIN_INTERVAL_SEC || '6.5' }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
+          BROADCAST_SLOT: ${{ github.event.inputs.slot || 'auto' }}
         run: python generate.py
 
       - name: Upload Pages artifact
+        if: steps.schedule_check.outputs.should_run == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./public
 
   deploy:
     needs: build
+    if: needs.build.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

@@ -15,18 +15,22 @@
 - **ワークフロー構成:** `.github/workflows/daily-news.yaml`
   - `build` ジョブ（生成・アーティファクトアップロード）と `deploy` ジョブ（Pages公開）の2ジョブ構成
   - `workflow_dispatch` で実行モード（`realtime` / `batch`）を選択可能
-- **実行スケジュール:** 毎日 6:40 JST（`cron: '40 21 * * *'`）および手動実行（`workflow_dispatch`）
+- **実行スケジュール:**
+  - **平日:** 08:00 JST（07:45 JST生成）・00:00 JST（23:45 JST生成）
+  - **土日祝（`jpholiday` で日本の祝日・振替休日判定）:** 12:00 JST（11:45 JST生成）・00:00 JST（23:45 JST生成）
+  - 手動実行（`workflow_dispatch`）では時刻指定なしで即時再生
 
 ### バックエンド（番組生成スクリプト）
 - **言語:** Python 3.12 (`generate.py`)
-- **依存ライブラリ (`requirements.txt`):** `feedparser`, `google-genai`
+- **依存ライブラリ (`requirements.txt`):** `feedparser`, `google-genai`, `jpholiday`
 - **ニュース取得:** NHKニュース RSS（`https://www.nhk.or.jp/rss/news/cat0.xml`）から最新3件
 - **天気取得:** Open-Meteo API（高松市: 緯度 `34.3401`, 経度 `134.0434` / APIキー不要）
 - **SNSトレンド取得:** Google Trends 日本版 RSS（`https://trends.google.co.jp/trending/rss?geo=JP` / APIキー不要）
 - **台本生成:** Gemini API（`SCRIPT_MODEL` 環境変数で指定可能、デフォルト `gemini-flash-latest` / `response_schema` による構造化JSON出力）
-  - **番組構成:** `studio`（挨拶） → NHKニュース3件＋討論（`discussion`） → `weather_map`（天気） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
+  - **番組構成:** `studio`（時間帯別挨拶） → NHKニュース3件＋討論（`discussion`） → `weather_map`（天気＋天気または記念日の短いトリビア） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
   - **誤読対策:** 画面字幕用の `text` と音声合成専用の `reading` を分離出力し、さらに `PRONUNCIATION_DICT` / `normalize_reading()` で固有名詞・略語・記号を正規化
 - **音声生成:** Gemini 3.8 Flash-Lite TTS（`TTS_MODEL` 環境変数で指定可能、デフォルト `gemini-3.8-flash-lite-tts`）
+  - **RPM制限対策:** `TTS_MIN_INTERVAL_SEC`（デフォルト `6.5` 秒＝約9.2 RPM以下）の間隔制御と、`429`/一時エラー時の指数バックオフ自動リトライ（最大5回）を実装
   - **出力形式:** WAVファイル（`public/data/00.wav`, `01.wav`...）
 - **実行モード (`--mode` / `EXECUTION_MODE`):**
   - `realtime`（デフォルト・開発用）: 同期API（`models.generate_content` + `interactions.create`）で即時生成

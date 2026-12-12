@@ -12,12 +12,20 @@ from datetime import datetime, timedelta, timezone
 import feedparser
 from google import genai
 
+try:
+    import jpholiday
+except ImportError:
+    jpholiday = None
+
+JST = timezone(timedelta(hours=9))
+WEEKDAYS_JA = ["月", "火", "水", "木", "金", "土", "日"]
+
 OUT_DIR = "public/data"
 WEATHER_URL = (
     "https://api.open-meteo.com/v1/forecast"
     "?latitude=34.3401&longitude=134.0434"
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-    "&timezone=Asia%2FTokyo&forecast_days=1"
+    "&timezone=Asia%2FTokyo&forecast_days=2"
 )
 NHK_RSS_URL = "https://www.nhk.or.jp/rss/news/cat0.xml"
 GOOGLE_TRENDS_RSS_URL = "https://trends.google.co.jp/trending/rss?geo=JP"
@@ -125,16 +133,93 @@ def code_to_weather(code):
     return ("曇り", "☁️")
 
 
-def fetch_weather():
+def is_jp_holiday(target_date):
+    return bool(jpholiday and jpholiday.is_holiday(target_date))
+
+
+def get_jp_holiday_name(target_date):
+    if not jpholiday:
+        return ""
+    return jpholiday.is_holiday_name(target_date) or ""
+
+
+def is_weekend_or_holiday(target_date):
+    return target_date.weekday() >= 5 or is_jp_holiday(target_date)
+
+
+def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot="auto"):
+    """放送枠・祝日スキップ・予約配信時刻(scheduled_at)を解決する"""
+    now_jst = now_jst or datetime.now(JST)
+
+    if event_name == "schedule":
+        cron = (triggered_cron or "").strip()
+        if cron == "45 14 * * *":
+            # 23:45 JST run -> 00:00 JST next-day broadcast (runs every day)
+            target_date = (now_jst + timedelta(days=1)).date() if now_jst.hour >= 22 else now_jst.date()
+            scheduled_dt = datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0, tzinfo=JST)
+            return {
+                "should_run": True,
+                "slot": "midnight",
+                "target_date": target_date,
+                "scheduled_at": scheduled_dt.isoformat(),
+                "day_offset": 1 if target_date > now_jst.date() else 0,
+            }
+        if cron == "45 22 * * *":
+            # 07:45 JST run -> 08:00 JST weekday-only broadcast (skip weekends & JP holidays)
+            target_date = now_jst.date()
+            should_run = not is_weekend_or_holiday(target_date)
+            scheduled_dt = datetime(target_date.year, target_date.month, target_date.day, 8, 0, 0, tzinfo=JST)
+            return {
+                "should_run": should_run,
+                "slot": "morning",
+                "target_date": target_date,
+                "scheduled_at": scheduled_dt.isoformat(),
+                "day_offset": 0,
+            }
+        if cron == "45 2 * * *":
+            # 11:45 JST run -> 12:00 JST weekend/holiday-only broadcast (skip non-holiday weekdays)
+            target_date = now_jst.date()
+            should_run = is_weekend_or_holiday(target_date)
+            scheduled_dt = datetime(target_date.year, target_date.month, target_date.day, 12, 0, 0, tzinfo=JST)
+            return {
+                "should_run": should_run,
+                "slot": "noon",
+                "target_date": target_date,
+                "scheduled_at": scheduled_dt.isoformat(),
+                "day_offset": 0,
+            }
+
+    # Manual dispatch or local CLI run -> play immediately
+    target_date = now_jst.date()
+    if forced_slot in ("morning", "noon", "midnight"):
+        slot = forced_slot
+    elif 5 <= now_jst.hour < 11:
+        slot = "morning"
+    elif 11 <= now_jst.hour < 17:
+        slot = "noon"
+    else:
+        slot = "midnight"
+
+    return {
+        "should_run": True,
+        "slot": slot,
+        "target_date": target_date,
+        "scheduled_at": None,
+        "day_offset": 0,
+    }
+
+
+def fetch_weather(day_offset=0):
     with urllib.request.urlopen(WEATHER_URL, timeout=15) as res:
         w_data = json.loads(res.read().decode("utf-8"))["daily"]
-    w_text, w_icon = code_to_weather(w_data["weather_code"][0])
+    idx = min(max(0, day_offset), len(w_data["weather_code"]) - 1)
+    w_text, w_icon = code_to_weather(w_data["weather_code"][idx])
     return {
         "text": w_text,
         "icon": w_icon,
-        "max": round(w_data["temperature_2m_max"][0]),
-        "min": round(w_data["temperature_2m_min"][0]),
-        "rain": w_data["precipitation_probability_max"][0],
+        "max": round(w_data["temperature_2m_max"][idx]),
+        "min": round(w_data["temperature_2m_min"][idx]),
+        "rain": w_data["precipitation_probability_max"][idx],
     }
 
 
@@ -175,7 +260,32 @@ def fetch_sns_trends(limit=8):
         return []
 
 
-def build_prompt(headlines_list, weather_info, trends):
+def build_prompt(headlines_list, weather_info, trends, slot="morning", target_date=None):
+    target_date = target_date or datetime.now(JST).date()
+    weekday_str = WEEKDAYS_JA[target_date.weekday()]
+    holiday_name = get_jp_holiday_name(target_date)
+    holiday_note = f"（{holiday_name}）" if holiday_name else ""
+    date_label = f"{target_date.year}年{target_date.month}月{target_date.day}日（{weekday_str}）{holiday_note}"
+
+    slot_guides = {
+        "morning": (
+            "朝8時の情報番組",
+            "朝の挨拶（「おはようございます！」）で始める",
+            "「今日も良い一日をお過ごしください」等の朝の締めの挨拶で番組を終える",
+        ),
+        "noon": (
+            "土日祝のお昼12時の情報番組",
+            "お昼の挨拶（「こんにちは！」）と休日の穏やかなトーンで始める",
+            "「それでは素敵な午後をお過ごしください」等の休日の締めの挨拶で番組を終える",
+        ),
+        "midnight": (
+            "深夜0時のニュース番組",
+            "夜の挨拶（「こんばんは！」）で落ち着いたトーンで始める",
+            "「それではゆっくりお休みください。明日も良い一日になりますように」等の夜の締めの挨拶で番組を終える",
+        ),
+    }
+    program_label, opening_guide, closing_guide = slot_guides.get(slot, slot_guides["morning"])
+
     headlines = "\n".join([f"- {t}" for t in headlines_list])
     if trends:
         trend_lines = []
@@ -185,10 +295,11 @@ def build_prompt(headlines_list, weather_info, trends):
             trend_lines.append(f"- {t['keyword']}{traffic_note}{news_note}")
         trends_block = "\n".join(trend_lines)
     else:
-        trends_block = "- （取得できなかったため、季節や朝の生活にまつわる身近でポジティブな話題を1つ選んでください）"
+        trends_block = "- （取得できなかったため、季節や生活にまつわる身近でポジティブな話題を1つ選んでください）"
 
     return f"""
-以下のニュース見出し・天気情報・SNS急上昇トレンド候補から、朝の短い情報番組の台本をJSONで作成してください。
+以下のニュース見出し・天気情報・SNS急上昇トレンド候補から、{program_label}の短い台本をJSONで作成してください。
+本日の放送日: {date_label}
 
 【出演者】
 - caster（女性メインキャスター）：明るく進行役。生活者目線で疑問を投げかける。
@@ -196,12 +307,14 @@ def build_prompt(headlines_list, weather_info, trends):
 - weather（お天気お姉さん）：元気で親しみやすい。
 
 【番組の流れ】
-1. casterの朝の挨拶（scene: "studio"）
+1. casterの挨拶（scene: "studio"、{opening_guide}）
 2. 3件のニュースを順番に紹介。各ニュースをcasterが読み上げた直後に、casterとcommentatorで2〜3往復の短い討論・意見交換を行う（討論中は scene: "discussion"）。
 3. casterからお天気コーナーへバトンタッチし、weatherが今日の天気と服装アドバイスを伝える（scene: "weather_map"）。
+   - さらにweatherのお天気コーナーの最後に、**今日の天気（天候・気温・季節感など）または今日の日付（{target_date.month}月{target_date.day}日・祝日や広く知られた記念日・歳時記）にまつわる短いトリビア（豆知識）**を1〜2文で親しみやすく紹介してコーナーを締める（セリフは「天気と服装」と「トリビア」の2セリフに分けても可）。
+   - ※ 存在があいまいなマイナー記念日は捏造せず、広く知られた記念日・祝日・季節や天気の確かな豆知識を選ぶこと。
 4. 【SNSトレンド＆番組の締め（scene: "sns_trend"）】
-   - casterが1人で、下記の「SNSトレンド候補」から直前のNHKニュース3件と重複せず、朝の締めにふさわしい明るめ・興味深い話題を1つ選んで紹介する（暗い事件・事故は避ける）。
-   - トピックの簡単な紹介と、caster自身のちょっとした感想を述べ、そのまま「それでは今日も良い一日をお過ごしください」等の締めの挨拶で番組を終える。
+   - casterが1人で、下記の「SNSトレンド候補」から直前のNHKニュース3件と重複せず、締めにふさわしい明るめ・興味深い話題を1つ選んで紹介する（暗い事件・事故は避ける）。
+   - トピックの簡単な紹介と、caster自身のちょっとした感想を述べ、そのまま{closing_guide}。
    - ※ このコーナー（scene: "sns_trend"）ではcommentatorとの掛け合いは行わず、speakerは必ず "caster" のみにすること。
 
 【出力形式（JSONのみ・余計な説明不要）】
@@ -335,34 +448,58 @@ def _write_audio_bytes(audio_bytes, out_path):
         wf.writeframes(audio_bytes)
 
 
+def _is_retryable_tts_error(exc):
+    msg = str(exc).lower()
+    markers = ("429", "resource_exhausted", "rate", "quota", "too many requests", "503", "500", "temporarily unavailable")
+    return any(m in msg for m in markers)
+
+
+def _extract_retry_delay_sec(exc, default_sec):
+    m = re.search(r"retry\s+in\s+(\d+(?:\.\d+)?)\s*s", str(exc), re.IGNORECASE)
+    if m:
+        return max(default_sec, int(float(m.group(1))) + 2)
+    return default_sec
+
+
 def synthesize_line_realtime(client, item, out_path):
     voice_name = VOICE_NAMES.get(item["speaker"], "Kore")
     style = TONE_GUIDE.get(item["emotion"], TONE_GUIDE["neutral"])
     spoken_text = normalize_reading(item.get("reading") or item["text"])
     print(f"[TTS] speaker={item['speaker']} voice={voice_name} -> {out_path}")
 
-    interaction = client.interactions.create(
-        model=TTS_MODEL,
-        input=[{
-            "type": "user_input",
-            "content": [{
-                "type": "text",
-                "text": spoken_text,
-                "annotations": [{
-                    "type": "speech_metadata",
-                    "style": style,
+    backoffs = [15, 30, 60, 90, 120]
+    for attempt in range(len(backoffs) + 1):
+        try:
+            interaction = client.interactions.create(
+                model=TTS_MODEL,
+                input=[{
+                    "type": "user_input",
+                    "content": [{
+                        "type": "text",
+                        "text": spoken_text,
+                        "annotations": [{
+                            "type": "speech_metadata",
+                            "style": style,
+                        }],
+                    }],
                 }],
-            }],
-        }],
-        response_format={"type": "audio"},
-        generation_config={
-            "speech_config": [
-                {"voice": voice_name},
-            ]
-        },
-    )
-    audio_bytes = base64.b64decode(interaction.output_audio.data)
-    _write_audio_bytes(audio_bytes, out_path)
+                response_format={"type": "audio"},
+                generation_config={
+                    "speech_config": [
+                        {"voice": voice_name},
+                    ]
+                },
+            )
+            audio_bytes = base64.b64decode(interaction.output_audio.data)
+            _write_audio_bytes(audio_bytes, out_path)
+            return
+        except Exception as exc:
+            if attempt < len(backoffs) and _is_retryable_tts_error(exc):
+                delay = _extract_retry_delay_sec(exc, backoffs[attempt])
+                print(f"[WARN] TTS rate limit/transient error (attempt {attempt + 1}/{len(backoffs)}), sleeping {delay}s: {exc}")
+                time.sleep(delay)
+                continue
+            raise
 
 
 def _extract_audio_b64_from_batch_record(record):
@@ -446,17 +583,23 @@ def synthesize_lines_batch(client, lines, timeout_sec, poll_sec):
     return completed
 
 
-def make_audio(client, lines, mode, timeout_sec, poll_sec):
+def make_audio(client, lines, mode, timeout_sec, poll_sec, min_interval_sec=6.5):
     completed = set()
     if mode == "batch":
         completed = synthesize_lines_batch(client, lines, timeout_sec, poll_sec)
 
+    last_call_ts = 0.0
     for i, item in enumerate(lines):
         filename = f"{i:02d}.wav"
         out_path = os.path.join(OUT_DIR, filename)
         if i not in completed:
+            if last_call_ts > 0.0:
+                wait = min_interval_sec - (time.monotonic() - last_call_ts)
+                if wait > 0:
+                    time.sleep(wait)
+            last_call_ts = time.monotonic()
             synthesize_line_realtime(client, item, out_path)
-            time.sleep(1.0)
+            last_call_ts = time.monotonic()
         item["audio"] = f"data/{filename}"
 
 
@@ -480,15 +623,58 @@ def parse_args():
         default=int(os.environ.get("BATCH_POLL_SEC", "15")),
         help="Polling interval in seconds for batch jobs",
     )
+    parser.add_argument(
+        "--slot",
+        choices=["auto", "morning", "noon", "midnight"],
+        default=os.environ.get("BROADCAST_SLOT", "auto"),
+        help="Broadcast slot override (auto resolves from cron or JST hour)",
+    )
+    parser.add_argument(
+        "--tts-interval",
+        type=float,
+        default=float(os.environ.get("TTS_MIN_INTERVAL_SEC", "6.5")),
+        help="Minimum interval in seconds between realtime TTS API requests to avoid RPM limits",
+    )
+    parser.add_argument(
+        "--check-schedule",
+        action="store_true",
+        help="Evaluate whether this scheduled run should execute, emit GITHUB_OUTPUT, and exit",
+    )
     return parser.parse_args()
+
+
+def _write_github_outputs(schedule_info):
+    gh_out = os.environ.get("GITHUB_OUTPUT")
+    if not gh_out:
+        return
+    with open(gh_out, "a", encoding="utf-8") as f:
+        f.write(f"should_run={'true' if schedule_info['should_run'] else 'false'}\n")
+        f.write(f"slot={schedule_info['slot']}\n")
+        f.write(f"target_date={schedule_info['target_date'].isoformat()}\n")
+        f.write(f"scheduled_at={schedule_info['scheduled_at'] or ''}\n")
 
 
 def main():
     args = parse_args()
-    os.makedirs(OUT_DIR, exist_ok=True)
+    schedule_info = resolve_schedule(
+        event_name=os.environ.get("GITHUB_EVENT_NAME", ""),
+        triggered_cron=os.environ.get("GITHUB_EVENT_SCHEDULE", ""),
+        forced_slot=args.slot,
+    )
+    print(
+        f"[SCHEDULE] should_run={schedule_info['should_run']} slot={schedule_info['slot']} "
+        f"target_date={schedule_info['target_date']} scheduled_at={schedule_info['scheduled_at']}"
+    )
+    _write_github_outputs(schedule_info)
+    if args.check_schedule or not schedule_info["should_run"]:
+        return
 
-    print(f"[INFO] mode={args.mode}, script_model={SCRIPT_MODEL}, tts_model={TTS_MODEL}")
-    weather_info = fetch_weather()
+    os.makedirs(OUT_DIR, exist_ok=True)
+    print(
+        f"[INFO] mode={args.mode}, script_model={SCRIPT_MODEL}, tts_model={TTS_MODEL}, "
+        f"tts_interval={args.tts_interval}s"
+    )
+    weather_info = fetch_weather(day_offset=schedule_info["day_offset"])
     headline_list = fetch_nhk_headlines(limit=3)
     trends = fetch_sns_trends(limit=8)
 
@@ -497,13 +683,26 @@ def main():
         http_options={"api_version": "v1beta"},
     )
 
-    prompt = build_prompt(headline_list, weather_info, trends)
+    prompt = build_prompt(
+        headline_list,
+        weather_info,
+        trends,
+        slot=schedule_info["slot"],
+        target_date=schedule_info["target_date"],
+    )
     sns_trend, lines = generate_script(client, prompt, args.mode, args.batch_timeout, args.batch_poll)
-    make_audio(client, lines, args.mode, args.batch_timeout, args.batch_poll)
+    make_audio(
+        client,
+        lines,
+        args.mode,
+        args.batch_timeout,
+        args.batch_poll,
+        min_interval_sec=args.tts_interval,
+    )
 
-    jst = timezone(timedelta(hours=9))
     program = {
-        "id": datetime.now(jst).strftime("%Y%m%d-%H%M"),
+        "id": datetime.now(JST).strftime("%Y%m%d-%H%M"),
+        "slot": schedule_info["slot"],
         "weather": weather_info,
         "headlines": headline_list,
         "sns_trend": {
@@ -513,6 +712,9 @@ def main():
         },
         "lines": lines,
     }
+    if schedule_info["scheduled_at"]:
+        program["scheduled_at"] = schedule_info["scheduled_at"]
+
     with open(os.path.join(OUT_DIR, "script.json"), "w", encoding="utf-8") as f:
         json.dump(program, f, ensure_ascii=False, indent=2)
     print(f"[INFO] Generated {len(lines)} lines -> {OUT_DIR}/script.json")

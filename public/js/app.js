@@ -72,6 +72,7 @@ const lipSync = new AudioLipSyncEngine();
 let isPlaying = false;
 let latestProgramData = null;
 let manualMouthState = null;
+let scheduledTimerId = null;
 
 const playBtn = document.getElementById("playBtn");
 const bannerEl = document.getElementById("autoplay-banner");
@@ -148,14 +149,28 @@ async function checkNews(force = false) {
     hydrateProgramMeta(data);
 
     const lastPlayed = localStorage.getItem("lastNewsId");
-    if (force || data.id !== lastPlayed) {
-      isPlaying = true;
-      const completed = await playProgram(data, { isDemo: false });
-      if (completed) {
-        localStorage.setItem("lastNewsId", data.id);
+    if (!force && data.id === lastPlayed) return;
+
+    if (!force && data.scheduled_at) {
+      const scheduledMs = Date.parse(data.scheduled_at);
+      if (!Number.isNaN(scheduledMs) && Date.now() < scheduledMs) {
+        const waitMs = scheduledMs - Date.now() + 250;
+        if (waitMs <= 35 * 60 * 1000) {
+          clearTimeout(scheduledTimerId);
+          scheduledTimerId = setTimeout(() => checkNews(false), waitMs);
+        }
+        return;
       }
-      isPlaying = false;
     }
+
+    clearTimeout(scheduledTimerId);
+    scheduledTimerId = null;
+    isPlaying = true;
+    const completed = await playProgram(data, { isDemo: false });
+    if (completed) {
+      localStorage.setItem("lastNewsId", data.id);
+    }
+    isPlaying = false;
   } catch (e) {
     console.error(e);
     isPlaying = false;
