@@ -54,6 +54,7 @@ export class BroadcastStage {
       weather: new CharacterView(document.getElementById("slot-weather"), "weather"),
     };
     this.idleDirector = new IdleDirector(this);
+    this.manualOutfitOverride = false;
 
     this._startClock();
   }
@@ -87,6 +88,40 @@ export class BroadcastStage {
       this._loadStudioBackground(),
       ...Object.values(this.characters).map((c) => c.preload()),
     ]);
+    this.selectWeatherOutfit(null);
+  }
+
+  selectWeatherOutfit(weather) {
+    if (this.manualOutfitOverride) return;
+    const weatherChar = this.characters.weather;
+    const available = weatherChar.getAvailableOutfits();
+    const custom = available.filter((o) => o !== "default");
+    if (custom.length === 0) return;
+
+    if (weather) {
+      const isRain = (weather.text && weather.text.includes("雨")) || (weather.rain ?? 0) >= 50;
+      if (isRain && custom.includes("rain")) {
+        weatherChar.setOutfit("rain");
+        return;
+      }
+      if (typeof weather.max === "number" && weather.max <= 12 && custom.includes("winter")) {
+        weatherChar.setOutfit("winter");
+        return;
+      }
+      if (typeof weather.max === "number" && weather.max >= 26 && custom.includes("summer")) {
+        weatherChar.setOutfit("summer");
+        return;
+      }
+    }
+
+    if (custom.length === 1) {
+      weatherChar.setOutfit(custom[0]);
+      return;
+    }
+
+    const now = new Date();
+    const seed = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+    weatherChar.setOutfit(available[seed % available.length]);
   }
 
   _startClock() {
@@ -125,6 +160,7 @@ export class BroadcastStage {
     this.weatherMinEl.textContent = `${min}℃`;
     this.weatherRainEl.textContent = `${rain}%`;
     this.weatherRainBarEl.style.width = `${Math.max(0, Math.min(100, Number(rain) || 0))}%`;
+    this.selectWeatherOutfit(weather);
   }
 
   updateHeadlines(headlines) {

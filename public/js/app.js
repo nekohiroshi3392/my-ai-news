@@ -85,6 +85,7 @@ const demoStopBtn = document.getElementById("demoStopBtn");
 const testBlinkBtn = document.getElementById("testBlinkBtn");
 const testMouthBtn = document.getElementById("testMouthBtn");
 const testIdlePanicBtn = document.getElementById("testIdlePanicBtn");
+const testWeatherOutfitBtn = document.getElementById("testWeatherOutfitBtn");
 const casterSlotEl = document.getElementById("slot-caster");
 
 async function fetchNews() {
@@ -262,6 +263,25 @@ function setupControls() {
         stage.setIdle(latestProgramData?.weather || DEMO_PROGRAM.weather, latestProgramData?.headlines);
       }
       stage.playIdleAction("caster", "panic");
+    });
+  }
+
+  if (testWeatherOutfitBtn) {
+    testWeatherOutfitBtn.addEventListener("click", () => {
+      if (isPlaying) stopPlayback();
+      hydrateProgramMeta(DEMO_PROGRAM);
+      stage.manualOutfitOverride = true;
+      const outfit = stage.characters.weather.cycleOutfit();
+      stage.presentLine(
+        {
+          speaker: "weather",
+          scene: "weather_map",
+          emotion: "happy",
+          text: `[テスト表示] お天気衣装: ${outfit}`,
+        },
+        0,
+        1
+      );
     });
   }
 

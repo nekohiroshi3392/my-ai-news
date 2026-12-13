@@ -614,10 +614,34 @@ html, body {
   100% { transform: scaleY(1); }
 }
 
-/* Stacked Preloaded Raster Frames (zero flicker) */
+/* Stacked Preloaded Outfit & Raster Frames (zero flicker) */
+.char-outfit-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.char-outfit-img {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.char-outfit-img.active {
+  opacity: 1;
+}
+
 .char-raster-layer {
   position: absolute;
   inset: 0;
+  z-index: 2;
 }
 
 .char-frame {
@@ -633,6 +657,18 @@ html, body {
 
 .char-frame.active {
   opacity: 1;
+}
+
+.char-slot.has-outfit .char-frame {
+  inset: auto;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  -webkit-mask-image: radial-gradient(ellipse 25% 10.5% at 50% 25.8%, #000 76%, transparent 100%);
+  mask-image: radial-gradient(ellipse 25% 10.5% at 50% 25.8%, #000 76%, transparent 100%);
 }
 
 .char-slot.is-soft-transition .char-frame {

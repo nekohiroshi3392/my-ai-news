@@ -3,6 +3,7 @@ const VARIANTS = ["base", "talk", "blink", "blink_talk"];
 const EXTENSIONS = ["webp", "png"];
 const IDLE_ACTION_NAMES = ["panic", "sleep", "spaceout"];
 const IDLE_ACTION_MAX_FRAMES = 6;
+const OUTFIT_NAMES = ["girly", "casual", "spring", "summer", "autumn", "winter", "rain", "1", "2", "3", "4", "5"];
 
 const SPEAKER_JP_NAMES = {
   caster: ["キャスター"],
@@ -70,6 +71,9 @@ export class CharacterView {
     this.hasRasterAssets = false;
 
     this.frames = new Map(); // key: `${emotion}:${variant}` or "idle" -> <img>
+    this.outfits = new Map(); // outfitName -> <img>
+    this.activeOutfit = "default";
+    this.activeOutfitEl = null;
     this.idleActions = new Map(); // actionName -> Map<frameNumber, <img>>
     this.activeActionFrameEl = null;
     this.activeActionCssClass = "";
@@ -94,6 +98,9 @@ export class CharacterView {
     this.voiceLayer = document.createElement("div");
     this.voiceLayer.className = "char-voice-layer";
 
+    this.outfitLayer = document.createElement("div");
+    this.outfitLayer.className = "char-outfit-layer hidden";
+
     this.rasterLayer = document.createElement("div");
     this.rasterLayer.className = "char-raster-layer hidden";
 
@@ -109,6 +116,7 @@ export class CharacterView {
     this.browsHappyEl = this.svgLayer.querySelector(".svg-brows-happy");
     this.browsSeriousEl = this.svgLayer.querySelector(".svg-brows-serious");
 
+    this.voiceLayer.appendChild(this.outfitLayer);
     this.voiceLayer.appendChild(this.rasterLayer);
     this.voiceLayer.appendChild(this.svgLayer);
     sway.appendChild(this.voiceLayer);
@@ -244,8 +252,61 @@ export class CharacterView {
     }
 
     await Promise.all(tasks);
-    await this._preloadIdleActions(jpNames);
+    await Promise.all([this._preloadIdleActions(jpNames), this._preloadOutfits(jpNames)]);
     this._render();
+  }
+
+  async _preloadOutfits(jpNames) {
+    if (this.speakerId !== "weather") return;
+    await Promise.all(
+      OUTFIT_NAMES.map(async (outfitName) => {
+        const stems = [
+          ...jpNames.map((jp) => `${jp}_outfit_${outfitName}`),
+          `${this.speakerId}_outfit_${outfitName}`,
+        ];
+        for (const stem of stems) {
+          const img = await this._findFirstAsset(stem);
+          if (img) {
+            img.className = "char-outfit-img";
+            img.alt = `${this.speakerId} outfit ${outfitName}`;
+            this.outfitLayer.appendChild(img);
+            this.outfits.set(outfitName, img);
+            break;
+          }
+        }
+      })
+    );
+  }
+
+  getAvailableOutfits() {
+    return ["default", ...this.outfits.keys()];
+  }
+
+  setOutfit(outfitName) {
+    if (this.activeOutfitEl) {
+      this.activeOutfitEl.classList.remove("active");
+      this.activeOutfitEl = null;
+    }
+    if (!outfitName || outfitName === "default" || !this.outfits.has(outfitName)) {
+      this.activeOutfit = "default";
+      this.outfitLayer.classList.add("hidden");
+      this.slotEl.classList.remove("has-outfit");
+      return "default";
+    }
+    const nextImg = this.outfits.get(outfitName);
+    nextImg.classList.add("active");
+    this.activeOutfitEl = nextImg;
+    this.activeOutfit = outfitName;
+    this.outfitLayer.classList.remove("hidden");
+    this.slotEl.classList.add("has-outfit");
+    return outfitName;
+  }
+
+  cycleOutfit() {
+    const list = this.getAvailableOutfits();
+    const idx = list.indexOf(this.activeOutfit);
+    const next = list[(idx + 1) % list.length];
+    return this.setOutfit(next);
   }
 
   async _preloadIdleActions(jpNames) {

@@ -38,6 +38,7 @@
 - **キャラクター基本:** `キャスター.webp`, `コメンテーター.webp`, `お天気キャスター.webp`（`お天気.webp` も可）
 - **差分:** `キャスター_talk.webp`, `キャスター_blink.webp`, `キャスター_blink_talk.webp`（`コメンテーター`・`お天気キャスター`も同様）
 - **感情差分（任意）:** `{jpName}_{emotion}[_talk|_blink|_blink_talk].(webp|png)`（例: `キャスター_serious.webp` / `_serious_talk.webp` / `_serious_blink.webp` / `_serious_blink_talk.webp`）
+- **お天気キャスター衣装（任意・1着1枚）:** `お天気キャスター_outfit_{name}.(webp|png)`（`girly`, `casual`, `spring`, `summer`, `autumn`, `winter`, `rain`, `1`〜`5` に対応。顔位置を固定して首から下だけ着せ替えれば、共通の表情4枚が自動合成されます）
 - **待機アニメーション（任意）:** `{speaker}_idle_{action}_{1..6}.(webp|png)`（例: `キャスター_idle_panic_1.webp`〜`6.webp`、将来は `sleep` / `spaceout` も対応）
 
 ---
