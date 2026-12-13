@@ -47,6 +47,11 @@
   - 起動時および1分ごとに `data/script.json` をポーリング取得
   - `localStorage` の `lastNewsId` と `data.id` を比較し、未再生なら番組を再生
   - ブラウザの自動再生ブロック（`NotAllowedError`）時は再生済みにせず、手動再生ボタン（`▶ ニュースを再生`）を案内
+- **時報機能（毎時00分アナウンス）:**
+  - 事前1回バッチ生成（`generate_time_signals.py` / `.github/workflows/generate-time-signals.yaml`）により、対象15時間分のキャスター音声WAVと `manifest.json` を `public/audio/time/` に静的配置
+  - **スケジュール:** 平日 20:00〜01:00（00:00 除く → `20〜23, 1` 時）、土日祝 09:00〜01:00（12:00・00:00 除く → `9〜11, 13〜23, 1` 時）
+  - **ニュース優先スキップ:** ニュース枠（毎日 0:00・平日 8:00・土日祝 12:00）、番組再生中、および未再生ニュースの予約時刻（`scheduled_at`）前後5分以内は自動スキップ
+  - **演出:** Web Audio API による2音チャイム後に12時間制アナウンス（「午前9時をお知らせします。」等）を再生し、キャスターの口パク連動・時計パネル強調表示を実施
 
 ---
 
@@ -56,24 +61,30 @@
 my-ai-news/
 ├── .github/
 │   └── workflows/
-│       └── daily-news.yaml   # 定時実行・ビルド・Pagesデプロイ設定
+│       ├── daily-news.yaml           # 定時実行・ビルド・Pagesデプロイ設定
+│       └── generate-time-signals.yaml # 時報音声の一括事前生成（手動実行）
 ├── public/                   # GitHub Pages 公開対象
 │   ├── index.html            # 番組再生プレイヤー
+│   ├── audio/
+│   │   └── time/             # 事前生成された時報WAV（01.wav〜23.wav）と manifest.json
 │   ├── css/
-│   │   └── style.css         # 5シーン背景・UI・キャラクターモーション
+│   │   └── style.css         # シーン背景・UI・キャラクターモーション
 │   ├── js/
-│   │   ├── app.js            # 番組制御・ポーリング・デモUI
+│   │   ├── app.js            # 番組制御・ポーリング・時報・デモUI
+│   │   ├── time-signal.js    # 時報スケジュール・祝日判定・ニュース重複スキップ
 │   │   ├── stage.js          # シーン切替・時計・天気・SNSトレンド・テロップ
 │   │   ├── character.js      # 差分解決・まばたき・SVG仮アバター
-│   │   └── lip-sync.js       # Web Audio API 音声連動口パク
+│   │   └── lip-sync.js       # Web Audio API 音声連動口パク・時報チャイム
 │   ├── img/                  # キャラクター立ち絵（透過WebP / 透過PNG）
 │   │   └── {speaker}_{emotion}[_talk|_blink|_blink_talk].(webp|png)
 │   └── data/                 # 自動生成される番組データ（.gitignore対象）
-│       ├── script.json       # id, weather, headlines, sns_trend, lines
+│       ├── script.json       # id, weather, headlines, holidays, sns_trend, lines
 │       └── 00.wav, 01.wav, ...
+├── tests/                    # 自動テスト（test_time_signal.mjs / test_time_signals.py）
 ├── ASSETS_GUIDE.md           # キャラクター素材作成ガイド
 ├── SCHEDULER_SETUP.md        # 外部スケジューラ（cron-job.org）設定手順
 ├── generate.py               # ニュース・天気・トレンド取得、台本・音声生成スクリプト
+├── generate_time_signals.py  # 時報音声（15時間分）の一括バッチ生成スクリプト
 ├── requirements.txt          # Python依存パッケージ
 ├── .gitignore                # .env, __pycache__/, public/data/ を除外
 └── SPEC.md                   # 本仕様書

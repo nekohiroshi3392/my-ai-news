@@ -10,6 +10,7 @@ const SPEAKER_META = {
 
 const SCENE_BADGES = {
   idle: "待機中",
+  time_signal: "TIME SIGNAL / 時報",
   studio: "STUDIO / ニュース",
   discussion: "DISCUSSION / 解説",
   weather_map: "WEATHER / お天気",
@@ -188,7 +189,7 @@ export class BroadcastStage {
   }
 
   _applySceneClasses(scene) {
-    const validScenes = ["idle", "studio", "discussion", "weather_map", "sns_trend"];
+    const validScenes = ["idle", "time_signal", "studio", "discussion", "weather_map", "sns_trend"];
     const target = validScenes.includes(scene) ? scene : "studio";
     this.appEl.classList.remove(...validScenes.map((s) => `scene-${s}`));
     this.appEl.classList.add(`scene-${target}`);
@@ -246,6 +247,17 @@ export class BroadcastStage {
     this.telopEl.textContent = line.text || "";
     const pct = total > 0 ? Math.round(((index + 1) / total) * 100) : 0;
     this.progressBarEl.style.width = `${pct}%`;
+
+    if (scene === "time_signal") {
+      this.characters.caster.setVisible(true);
+      this.characters.caster.setEmotion(emotion);
+      this.characters.caster.setSpeakingState("speaking");
+      this.characters.commentator.setVisible(true);
+      this.characters.commentator.setSpeakingState("listening");
+      this.characters.weather.setVisible(false);
+      this.characters.weather.setSpeakingState("idle");
+      return;
+    }
 
     if (scene === "studio" || scene === "discussion") {
       this.characters.caster.setVisible(true);

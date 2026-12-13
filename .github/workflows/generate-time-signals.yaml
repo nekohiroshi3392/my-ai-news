@@ -1,0 +1,72 @@
+name: Generate Time Signal Audio
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Execution mode (batch: 50% off Batch API, realtime: sequential)'
+        required: false
+        default: 'batch'
+        type: choice
+        options:
+          - batch
+          - realtime
+      hours:
+        description: 'Target hours (scheduled: 15 hours, all: 24 hours)'
+        required: false
+        default: 'scheduled'
+        type: choice
+        options:
+          - scheduled
+          - all
+      force:
+        description: 'Overwrite existing WAV files'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate time signal WAVs and manifest
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TTS_MODEL: ${{ vars.TTS_MODEL || 'gemini-3.8-flash-lite-tts' }}
+          TTS_MIN_INTERVAL_SEC: ${{ vars.TTS_MIN_INTERVAL_SEC || '6.5' }}
+        run: |
+          FORCE_FLAG=""
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          python generate_time_signals.py \
+            --mode "${{ github.event.inputs.mode || 'batch' }}" \
+            --hours "${{ github.event.inputs.hours || 'scheduled' }}" \
+            $FORCE_FLAG
+
+      - name: Commit generated time signal assets
+        run: |
+          if [ -n "$(git status --porcelain public/audio/time)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add public/audio/time
+            git commit -m "chore: generate time signal audio assets"
+            git push
+          else
+            echo "No changes in public/audio/time"
+          fi
