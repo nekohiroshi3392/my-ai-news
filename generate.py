@@ -144,6 +144,17 @@ def is_weekend_or_holiday(target_date):
     return target_date.weekday() >= 5 or is_jp_holiday(target_date)
 
 
+def get_jp_holidays_for_years(start_year, end_year):
+    """指定年範囲の日本の祝日・振替休日をYYYY-MM-DD形式で返す"""
+    if not jpholiday:
+        return []
+    dates = set()
+    for year in range(start_year, end_year + 1):
+        for dt, _ in jpholiday.year_holidays(year):
+            dates.add(dt.isoformat())
+    return sorted(dates)
+
+
 def _parse_bool(value):
     if isinstance(value, bool):
         return value
@@ -732,11 +743,13 @@ def main():
         min_interval_sec=args.tts_interval,
     )
 
+    target_date = schedule_info["target_date"]
     program = {
         "id": datetime.now(JST).strftime("%Y%m%d-%H%M"),
         "slot": schedule_info["slot"],
         "weather": weather_info,
         "headlines": headline_list,
+        "holidays": get_jp_holidays_for_years(target_date.year, target_date.year + 1),
         "sns_trend": {
             "keyword": sns_trend.get("keyword", ""),
             "summary": sns_trend.get("summary", ""),

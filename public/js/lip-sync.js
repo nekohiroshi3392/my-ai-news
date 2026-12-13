@@ -10,6 +10,9 @@ export class AudioLipSyncEngine {
 
     this.rafId = null;
     this.demoTimerId = null;
+    this.chimeTimerId = null;
+    this.chimeNodes = [];
+    this.chimeCleanup = null;
     this.activeRejector = null;
     this.activeCleanup = null;
 
@@ -88,6 +91,26 @@ export class AudioLipSyncEngine {
       clearTimeout(this.demoTimerId);
       this.demoTimerId = null;
     }
+    if (this.chimeTimerId !== null) {
+      clearTimeout(this.chimeTimerId);
+      this.chimeTimerId = null;
+    }
+    if (this.chimeNodes.length > 0) {
+      for (const node of this.chimeNodes) {
+        try {
+          if (typeof node.stop === "function") node.stop();
+          if (typeof node.disconnect === "function") node.disconnect();
+        } catch {
+          // ignore already-stopped oscillator
+        }
+      }
+      this.chimeNodes = [];
+    }
+    if (this.chimeCleanup) {
+      const cleanup = this.chimeCleanup;
+      this.chimeCleanup = null;
+      cleanup("stopped");
+    }
     if (this.activeCleanup) {
       const cleanup = this.activeCleanup;
       this.activeCleanup = null;
@@ -100,6 +123,83 @@ export class AudioLipSyncEngine {
       // ignore
     }
     this._resetEnvelope();
+  }
+
+  async playChime() {
+    this.stop();
+    this._ensureAudioGraph();
+    if (!this.audioCtx || this.graphFailed) {
+      return "skipped";
+    }
+
+    if (this.audioCtx.state === "suspended") {
+      try {
+        await Promise.race([
+          this.audioCtx.resume(),
+          new Promise((resolve) => setTimeout(resolve, 250)),
+        ]);
+      } catch {
+        // Ignore resume rejection; state check below handles it
+      }
+      if (this.audioCtx.state !== "running") {
+        return "blocked";
+      }
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (status) => {
+        if (settled) return;
+        settled = true;
+        if (this.chimeTimerId !== null) {
+          clearTimeout(this.chimeTimerId);
+          this.chimeTimerId = null;
+        }
+        for (const node of this.chimeNodes) {
+          try {
+            if (typeof node.stop === "function") node.stop();
+            if (typeof node.disconnect === "function") node.disconnect();
+          } catch {
+            // ignore
+          }
+        }
+        this.chimeNodes = [];
+        this.chimeCleanup = null;
+        resolve(status);
+      };
+
+      this.chimeCleanup = finish;
+
+      try {
+        const ctx = this.audioCtx;
+        const now = ctx.currentTime;
+        const notes = [
+          { freq: 587.33, start: now + 0.02, duration: 0.34 }, // D5
+          { freq: 880.0, start: now + 0.26, duration: 0.62 },  // A5
+        ];
+
+        for (const note of notes) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(note.freq, note.start);
+
+          gain.gain.setValueAtTime(0.0001, note.start);
+          gain.gain.exponentialRampToValueAtTime(0.16, note.start + 0.018);
+          gain.gain.exponentialRampToValueAtTime(0.0008, note.start + note.duration);
+
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(note.start);
+          osc.stop(note.start + note.duration + 0.02);
+          this.chimeNodes.push(osc, gain);
+        }
+
+        this.chimeTimerId = setTimeout(() => finish("ok"), 920);
+      } catch {
+        finish("skipped");
+      }
+    });
   }
 
   async playAudio(url, onFrame) {

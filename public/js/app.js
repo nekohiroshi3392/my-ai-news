@@ -1,5 +1,6 @@
 import { AudioLipSyncEngine } from "./lip-sync.js";
 import { BroadcastStage } from "./stage.js";
+import { SCHEDULED_HOURS, TimeSignalManager } from "./time-signal.js";
 
 const DEMO_PROGRAM = {
   id: "demo-program",
@@ -68,6 +69,7 @@ const DEMO_PROGRAM = {
 
 const stage = new BroadcastStage();
 const lipSync = new AudioLipSyncEngine();
+const timeSignal = new TimeSignalManager();
 
 let isPlaying = false;
 let latestProgramData = null;
@@ -86,6 +88,8 @@ const testBlinkBtn = document.getElementById("testBlinkBtn");
 const testMouthBtn = document.getElementById("testMouthBtn");
 const testIdlePanicBtn = document.getElementById("testIdlePanicBtn");
 const testWeatherOutfitBtn = document.getElementById("testWeatherOutfitBtn");
+const testTimeSignalHour = document.getElementById("testTimeSignalHour");
+const testTimeSignalBtn = document.getElementById("testTimeSignalBtn");
 const casterSlotEl = document.getElementById("slot-caster");
 
 async function fetchNews() {
@@ -99,6 +103,7 @@ function hydrateProgramMeta(data) {
   if (data.weather) stage.updateWeather(data.weather);
   if (data.headlines) stage.updateHeadlines(data.headlines);
   if (data.sns_trend) stage.updateSnsTrend(data.sns_trend);
+  if (Array.isArray(data.holidays)) timeSignal.updateHolidays(data.holidays);
 }
 
 async function playProgram(data, { isDemo = false } = {}) {
@@ -190,6 +195,66 @@ async function startDemo() {
   isPlaying = true;
   await playProgram(DEMO_PROGRAM, { isDemo: true });
   isPlaying = false;
+}
+
+async function playTimeSignal(hour, { isTest = false } = {}) {
+  if (!isTest && isPlaying) return "busy";
+  if (isTest && isPlaying) stopPlayback();
+
+  const announcement = timeSignal.getAnnouncement(hour);
+  const speaker = announcement.speaker || "caster";
+  isPlaying = true;
+
+  try {
+    bannerEl.classList.add("hidden");
+    stage.presentLine(
+      {
+        speaker,
+        scene: "time_signal",
+        emotion: "happy",
+        text: announcement.text,
+      },
+      0,
+      1
+    );
+
+    const chimeResult = await lipSync.playChime();
+    if (chimeResult === "stopped" || !isPlaying) {
+      return "stopped";
+    }
+
+    let result = await lipSync.playAudio(announcement.audio, (frame) => {
+      stage.applyVoiceFrame(speaker, frame);
+    });
+
+    if (result === "error" && isTest) {
+      stage.telopEl.textContent = `${announcement.text}（音声未生成・デモ再生）`;
+      result = await lipSync.playDemoSpeech(2200, (frame) => {
+        stage.applyVoiceFrame(speaker, frame);
+      });
+    }
+
+    if (result !== "stopped" && isPlaying) {
+      stage.clearSpeaking();
+      stage.setIdle(latestProgramData?.weather, latestProgramData?.headlines);
+    }
+    return result;
+  } finally {
+    isPlaying = false;
+  }
+}
+
+async function checkTimeSignal() {
+  const now = new Date();
+  const lastNewsId = localStorage.getItem("lastNewsId");
+  if (!timeSignal.shouldTriggerNow(now, { isPlaying, latestProgramData, lastNewsId })) {
+    return;
+  }
+  timeSignal.markAttempted(now);
+  const result = await playTimeSignal(now.getHours(), { isTest: false });
+  if (result === "ok") {
+    timeSignal.markPlayed(now);
+  }
 }
 
 function setupControls() {
@@ -285,6 +350,16 @@ function setupControls() {
     });
   }
 
+  if (testTimeSignalHour && testTimeSignalBtn) {
+    const currentHour = new Date().getHours();
+    if (SCHEDULED_HOURS.includes(currentHour)) {
+      testTimeSignalHour.value = String(currentHour);
+    }
+    testTimeSignalBtn.addEventListener("click", () => {
+      playTimeSignal(Number(testTimeSignalHour.value), { isTest: true });
+    });
+  }
+
   if (casterSlotEl) {
     casterSlotEl.addEventListener("click", () => {
       if (isPlaying || !stage.appEl.classList.contains("scene-idle")) return;
@@ -304,13 +379,14 @@ function setupControls() {
 }
 
 async function init() {
-  await stage.preloadAssets();
+  await Promise.all([stage.preloadAssets(), timeSignal.loadManifest()]);
   stage.setIdle(null, null);
   setupControls();
 
   // 起動時と1分おきに自動チェック（Fire HD 8等ではそのまま自動再生される）
   checkNews(false);
   setInterval(() => checkNews(false), 60 * 1000);
+  timeSignal.start(checkTimeSignal);
 }
 
 init();

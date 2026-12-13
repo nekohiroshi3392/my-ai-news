@@ -88,6 +88,11 @@ html, body {
   --bg-bottom: #060913;
 }
 
+#app.scene-time_signal {
+  --bg-top: #0f2942;
+  --bg-bottom: #071120;
+}
+
 #app.scene-studio {
   --bg-top: #0c2348;
   --bg-bottom: #081226;
@@ -263,6 +268,7 @@ html, body {
 }
 
 #app.scene-idle #idle-panel,
+#app.scene-time_signal #idle-panel,
 #app.scene-studio #topic-panel,
 #app.scene-discussion #topic-panel,
 #app.scene-weather_map #weather-panel,
@@ -270,6 +276,15 @@ html, body {
   opacity: 1;
   pointer-events: auto;
   transform: translateY(-52%);
+}
+
+#app.scene-time_signal #idle-panel {
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+#app.scene-time_signal .idle-big-clock {
+  color: #bae6fd;
+  text-shadow: 0 0 18px rgba(56, 189, 248, 0.35);
 }
 
 .panel-eyebrow {
@@ -481,6 +496,7 @@ html, body {
 }
 
 #app.scene-idle #studio-scene-tint { background: rgba(7, 11, 20, 0.34); }
+#app.scene-time_signal #studio-scene-tint { background: rgba(14, 116, 144, 0.16); }
 #app.scene-weather_map #studio-scene-tint { background: rgba(3, 105, 161, 0.24); }
 #app.scene-sns_trend #studio-scene-tint { background: rgba(88, 28, 135, 0.16); }
 
@@ -886,4 +902,21 @@ html, body {
 
 .full-width {
   width: 100%;
+}
+
+.drawer-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.drawer-select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--surface-border);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  font-size: 12px;
 }
