@@ -144,13 +144,38 @@ def is_weekend_or_holiday(target_date):
     return target_date.weekday() >= 5 or is_jp_holiday(target_date)
 
 
-def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot="auto"):
+def _parse_bool(value):
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot="auto", scheduled_run=False):
     """放送枠・祝日スキップ・予約配信時刻(scheduled_at)を解決する"""
     now_jst = now_jst or datetime.now(JST)
+    is_scheduled = (event_name == "schedule") or _parse_bool(scheduled_run)
 
-    if event_name == "schedule":
+    if is_scheduled:
         cron = (triggered_cron or "").strip()
-        if cron == "45 14 * * *":
+        cron_slots = {
+            "45 14 * * *": "midnight",
+            "45 22 * * *": "morning",
+            "45 2 * * *": "noon",
+        }
+        if event_name == "schedule" and cron in cron_slots:
+            slot = cron_slots[cron]
+        elif forced_slot in ("morning", "noon", "midnight"):
+            slot = forced_slot
+        elif 5 <= now_jst.hour < 10:
+            slot = "morning"
+        elif 10 <= now_jst.hour < 16:
+            slot = "noon"
+        else:
+            slot = "midnight"
+
+        if slot == "midnight":
             # 23:45 JST run -> 00:00 JST next-day broadcast (runs every day)
             target_date = (now_jst + timedelta(days=1)).date() if now_jst.hour >= 22 else now_jst.date()
             scheduled_dt = datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0, tzinfo=JST)
@@ -161,7 +186,7 @@ def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot
                 "scheduled_at": scheduled_dt.isoformat(),
                 "day_offset": 1 if target_date > now_jst.date() else 0,
             }
-        if cron == "45 22 * * *":
+        if slot == "morning":
             # 07:45 JST run -> 08:00 JST weekday-only broadcast (skip weekends & JP holidays)
             target_date = now_jst.date()
             should_run = not is_weekend_or_holiday(target_date)
@@ -173,20 +198,19 @@ def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot
                 "scheduled_at": scheduled_dt.isoformat(),
                 "day_offset": 0,
             }
-        if cron == "45 2 * * *":
-            # 11:45 JST run -> 12:00 JST weekend/holiday-only broadcast (skip non-holiday weekdays)
-            target_date = now_jst.date()
-            should_run = is_weekend_or_holiday(target_date)
-            scheduled_dt = datetime(target_date.year, target_date.month, target_date.day, 12, 0, 0, tzinfo=JST)
-            return {
-                "should_run": should_run,
-                "slot": "noon",
-                "target_date": target_date,
-                "scheduled_at": scheduled_dt.isoformat(),
-                "day_offset": 0,
-            }
+        # slot == "noon": 11:45 JST run -> 12:00 JST weekend/holiday-only broadcast (skip non-holiday weekdays)
+        target_date = now_jst.date()
+        should_run = is_weekend_or_holiday(target_date)
+        scheduled_dt = datetime(target_date.year, target_date.month, target_date.day, 12, 0, 0, tzinfo=JST)
+        return {
+            "should_run": should_run,
+            "slot": "noon",
+            "target_date": target_date,
+            "scheduled_at": scheduled_dt.isoformat(),
+            "day_offset": 0,
+        }
 
-    # Manual dispatch or local CLI run -> play immediately
+    # Manual dispatch (scheduled=false) or local CLI run -> play immediately
     target_date = now_jst.date()
     if forced_slot in ("morning", "noon", "midnight"):
         slot = forced_slot
@@ -635,6 +659,12 @@ def parse_args():
         help="Minimum interval in seconds between realtime TTS API requests to avoid RPM limits",
     )
     parser.add_argument(
+        "--scheduled",
+        action="store_true",
+        default=_parse_bool(os.environ.get("SCHEDULED_RUN", "")),
+        help="Enable scheduled broadcast mode (holiday skip and scheduled_at output)",
+    )
+    parser.add_argument(
         "--check-schedule",
         action="store_true",
         help="Evaluate whether this scheduled run should execute, emit GITHUB_OUTPUT, and exit",
@@ -659,6 +689,7 @@ def main():
         event_name=os.environ.get("GITHUB_EVENT_NAME", ""),
         triggered_cron=os.environ.get("GITHUB_EVENT_SCHEDULE", ""),
         forced_slot=args.slot,
+        scheduled_run=args.scheduled,
     )
     print(
         f"[SCHEDULE] should_run={schedule_info['should_run']} slot={schedule_info['slot']} "

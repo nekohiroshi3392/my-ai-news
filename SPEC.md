@@ -14,11 +14,12 @@
 - **CI/CD & ホスティング:** GitHub Actions + GitHub Pages
 - **ワークフロー構成:** `.github/workflows/daily-news.yaml`
   - `build` ジョブ（生成・アーティファクトアップロード）と `deploy` ジョブ（Pages公開）の2ジョブ構成
-  - `workflow_dispatch` で実行モード（`realtime` / `batch`）を選択可能
+  - `workflow_dispatch` で実行モード（`realtime` / `batch`）、放送枠（`slot`）、定刻予約モード（`scheduled`: `'false'` / `'true'`）を選択可能
+  - GitHub Actions 標準 `schedule`（cron）の遅延・欠落を回避するため、外部スケジューラ（`cron-job.org`）から `workflow_dispatch`（`scheduled: "true"`）で放送15分前に定刻起動する（設定手順は `SCHEDULER_SETUP.md`）
 - **実行スケジュール:**
   - **平日:** 08:00 JST（07:45 JST生成）・00:00 JST（23:45 JST生成）
   - **土日祝（`jpholiday` で日本の祝日・振替休日判定）:** 12:00 JST（11:45 JST生成）・00:00 JST（23:45 JST生成）
-  - 手動実行（`workflow_dispatch`）では時刻指定なしで即時再生
+  - 手動実行（`workflow_dispatch` で `scheduled: "false"`）では `scheduled_at` なしで即時再生
 
 ### バックエンド（番組生成スクリプト）
 - **言語:** Python 3.12 (`generate.py`)
@@ -71,6 +72,7 @@ my-ai-news/
 │       ├── script.json       # id, weather, headlines, sns_trend, lines
 │       └── 00.wav, 01.wav, ...
 ├── ASSETS_GUIDE.md           # キャラクター素材作成ガイド
+├── SCHEDULER_SETUP.md        # 外部スケジューラ（cron-job.org）設定手順
 ├── generate.py               # ニュース・天気・トレンド取得、台本・音声生成スクリプト
 ├── requirements.txt          # Python依存パッケージ
 ├── .gitignore                # .env, __pycache__/, public/data/ を除外

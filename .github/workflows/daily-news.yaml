@@ -21,11 +21,21 @@ on:
           - morning
           - noon
           - midnight
-  schedule:
-    # 各放送の15分前に生成＆デプロイし、フロント側の scheduled_at 判定で定刻ぴったりに自動再生開始
-    - cron: '45 14 * * *' # UTC 14:45 = 毎日 23:45 JST → 0:00 JST 放送
-    - cron: '45 22 * * *' # UTC 22:45 = 毎日 07:45 JST → 平日のみ 8:00 JST 放送（土日祝はスキップ）
-    - cron: '45 2 * * *'  # UTC 02:45 = 毎日 11:45 JST → 土日祝のみ 12:00 JST 放送（平日はスキップ）
+      scheduled:
+        description: 'Scheduled broadcast mode (true: holiday check & scheduled_at wait, false: play immediately)'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+  # GitHub Actions の schedule(cron) は混雑時に十数時間遅延・欠落するため停止し、
+  # 外部スケジューラ（cron-job.org）から workflow_dispatch で定刻起動する運用へ移行。
+  # 設定手順は SCHEDULER_SETUP.md を参照。
+  # schedule:
+  #   - cron: '45 14 * * *' # UTC 14:45 = 毎日 23:45 JST → 0:00 JST 放送
+  #   - cron: '45 22 * * *' # UTC 22:45 = 毎日 07:45 JST → 平日のみ 8:00 JST 放送（土日祝はスキップ）
+  #   - cron: '45 2 * * *'  # UTC 02:45 = 毎日 11:45 JST → 土日祝のみ 12:00 JST 放送（平日はスキップ）
 
 permissions:
   contents: read
@@ -50,6 +60,7 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
           BROADCAST_SLOT: ${{ github.event.inputs.slot || 'auto' }}
+          SCHEDULED_RUN: ${{ github.event.inputs.scheduled || 'false' }}
         run: |
           pip install jpholiday
           python generate.py --check-schedule
@@ -70,6 +81,7 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
           BROADCAST_SLOT: ${{ github.event.inputs.slot || 'auto' }}
+          SCHEDULED_RUN: ${{ github.event.inputs.scheduled || 'false' }}
         run: python generate.py
 
       - name: Upload Pages artifact
