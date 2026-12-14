@@ -46,9 +46,9 @@ IRODORI_TIMEOUT_SEC = int(os.environ.get("IRODORI_TIMEOUT_SEC", "420"))
 IRODORI_FALLBACK_GEMINI = _parse_bool(os.environ.get("IRODORI_FALLBACK_GEMINI", "true"))
 
 IRODORI_STYLE_CAPTIONS = {
-    "neutral": "ニュースキャスターのように落ち着いた明瞭なトーンで、一定のペースではきはきと話す。",
-    "happy": "朝の情報番組らしく明るく親しみやすいトーンで、軽やかなテンポで話す。",
-    "serious": "真剣で落ち着いた低めのトーンで、丁寧かつ慎重に伝える。",
+    "neutral": "落ち着いたニュース読み上げの話し方。",
+    "happy": "明るく親しみやすい自然な話し方。",
+    "serious": "真剣で落ち着いた丁寧な話し方。",
 }
 
 VOICE_NAMES = {
@@ -92,6 +92,16 @@ def normalize_reading(text):
         result = result.replace(src, PRONUNCIATION_DICT[src])
     for pattern, repl in PRONUNCIATION_REGEX_RULES:
         result = pattern.sub(repl, result)
+    return result.strip()
+
+
+def normalize_text_for_irodori(text):
+    """Irodori-TTS v5 向けに漢字混じりの自然文を保ちつつ略語・記号のみ正規化する"""
+    result = normalize_reading(text)
+    if not result:
+        return ""
+    result = result.replace("・", "、")
+    result = result.replace("『", "").replace("』", "")
     return result.strip()
 
 
@@ -647,6 +657,7 @@ def synthesize_items_irodori(
     key_fn=None,
     filename_fn=None,
     max_retries=2,
+    use_reading=False,
 ):
     endpoint = _resolve_irodori_batch_url(api_url)
     if not endpoint:
@@ -661,7 +672,10 @@ def synthesize_items_irodori(
         key = str(key_fn(idx, item))
         filename = filename_fn(idx, item)
         emotion = item.get("emotion", "neutral")
-        spoken_text = normalize_reading(item.get("reading") or item["text"])
+        if use_reading:
+            spoken_text = normalize_reading(item.get("reading") or item["text"])
+        else:
+            spoken_text = normalize_text_for_irodori(item.get("text") or item.get("reading") or "")
         payload_items.append({
             "key": key,
             "speaker": item["speaker"],

@@ -64,8 +64,8 @@ class TestIrodoriTTS(unittest.TestCase):
         items = [{
             "speaker": "caster",
             "emotion": "happy",
-            "text": "AIニュース",
-            "reading": "AIニュースを#お伝えします100%",
+            "text": "可決・成立した『AI』ニュースを#お伝えします100% 16℃",
+            "reading": "かけつ、せいりつした、エーアイニュースを、お伝えします、ひゃくぱーせんと",
         }]
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -86,13 +86,39 @@ class TestIrodoriTTS(unittest.TestCase):
             sent_item = captured["body"]["items"][0]
             self.assertEqual(sent_item["speaker"], "caster")
             self.assertEqual(sent_item["emotion"], "happy")
-            self.assertEqual(sent_item["text"], "エーアイニュースをお伝えします100パーセント")
+            self.assertEqual(sent_item["text"], "可決、成立したエーアイニュースをお伝えします100パーセント 16度")
             self.assertEqual(sent_item["style_caption"], generate.IRODORI_STYLE_CAPTIONS["happy"])
 
             out_wav = os.path.join(tmpdir, "00.wav")
             self.assertTrue(os.path.exists(out_wav))
             with open(out_wav, "rb") as f:
                 self.assertEqual(f.read(4), b"RIFF")
+
+    def test_synthesize_items_irodori_use_reading_true(self):
+        captured = {}
+        wav_b64 = base64.b64encode(_fake_wav_bytes()).decode("ascii")
+
+        def fake_urlopen(req, timeout=None):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _FakeHttpResponse({"results": [{"key": "04", "audio_b64": wav_b64}], "errors": []})
+
+        items = [{
+            "speaker": "caster",
+            "emotion": "happy",
+            "text": "午前4時をお知らせします。",
+            "reading": "ごぜんよじを、おしらせします。",
+        }]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                generate.synthesize_items_irodori(
+                    items,
+                    tmpdir,
+                    api_url="https://example.modal.run",
+                    key_fn=lambda idx, item: "04",
+                    filename_fn=lambda idx, item: "04.wav",
+                    use_reading=True,
+                )
+        self.assertEqual(captured["body"]["items"][0]["text"], "ごぜんよじを、おしらせします。")
 
     def test_make_audio_irodori_partial_fallback_to_gemini(self):
         lines = [
@@ -223,6 +249,7 @@ class TestIrodoriTTS(unittest.TestCase):
             text: str
             ref_wav: str | None = None
             style_caption: str | None = None
+            cfg_scale_style: float | None = None
 
         with patch.dict(sys.modules, {"modal": fake_modal}):
             if "irodori_modal_app" in sys.modules:
@@ -234,10 +261,12 @@ class TestIrodoriTTS(unittest.TestCase):
                 text="テスト",
                 ref_wav_path=Path("/voices/caster.wav"),
                 style_caption="落ち着いたトーン",
+                cfg_scale_style=2.5,
             )
             self.assertIsInstance(req.ref_wav, str)
             self.assertEqual(req.ref_wav.replace("\\", "/"), "/voices/caster.wav")
             self.assertEqual(req.style_caption, "落ち着いたトーン")
+            self.assertEqual(req.cfg_scale_style, 2.5)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ GPU_TYPE = os.environ.get("IRODORI_MODAL_GPU", "L4")
 HF_CACHE_VOLUME_NAME = "my-ai-news-hf-cache"
 VOICES_VOLUME_NAME = "my-ai-news-voices"
 AUTH_SECRET_NAME = "irodori-tts-auth"
+DEFAULT_CFG_SCALE_STYLE = float(os.environ.get("IRODORI_CFG_SCALE_STYLE", "2.5"))
 
 VOICES_DIR = Path("/voices")
 HF_CACHE_DIR = "/hf-cache"
@@ -85,7 +86,13 @@ def _tensor_to_wav_bytes(audio: Any, sample_rate: int, target_sample_rate: int =
     return buf.getvalue(), out_sr, duration_sec
 
 
-def _build_sampling_request(SamplingRequestCls: Any, text: str, ref_wav_path: Path, style_caption: str) -> Any:
+def _build_sampling_request(
+    SamplingRequestCls: Any,
+    text: str,
+    ref_wav_path: Path,
+    style_caption: str,
+    cfg_scale_style: float | None = None,
+) -> Any:
     """Build SamplingRequest while adapting to minor upstream field differences."""
     field_names = {f.name for f in dataclasses.fields(SamplingRequestCls)}
     kwargs: dict[str, Any] = {"text": text}
@@ -98,6 +105,8 @@ def _build_sampling_request(SamplingRequestCls: Any, text: str, ref_wav_path: Pa
 
     if style_caption and "style_caption" in field_names:
         kwargs["style_caption"] = style_caption
+    if cfg_scale_style is not None and "cfg_scale_style" in field_names:
+        kwargs["cfg_scale_style"] = float(cfg_scale_style)
 
     return SamplingRequestCls(**kwargs)
 
@@ -183,6 +192,7 @@ class IrodoriTTSService:
         class SynthesizeBatchRequest(BaseModel):
             items: list[SynthesizeItem] = Field(default_factory=list)
             sample_rate: int = 24000
+            cfg_scale_style: float | None = None
 
         @web_app.get("/health")
         def health() -> dict[str, Any]:
@@ -217,6 +227,11 @@ class IrodoriTTSService:
                         text=item.text,
                         ref_wav_path=ref_wav_path,
                         style_caption=item.style_caption,
+                        cfg_scale_style=(
+                            payload.cfg_scale_style
+                            if payload.cfg_scale_style is not None
+                            else DEFAULT_CFG_SCALE_STYLE
+                        ),
                     )
                     out = self.runtime.synthesize(req)
                     wav_bytes, out_sr, duration_sec = _tensor_to_wav_bytes(

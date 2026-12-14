@@ -225,6 +225,7 @@ def generate_audio_files(
                 timeout_sec=req_timeout,
                 key_fn=lambda idx, item: f"{item['hour']:02d}",
                 filename_fn=lambda idx, item: item["filename"],
+                use_reading=True,
             )
             for k in done_keys:
                 completed.add(int(k))
