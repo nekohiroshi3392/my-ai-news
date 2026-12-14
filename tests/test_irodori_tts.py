@@ -1,7 +1,10 @@
 import base64
+import dataclasses
 import json
 import os
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -187,6 +190,54 @@ class TestIrodoriTTS(unittest.TestCase):
                 if not ln.lstrip().startswith(("!", "%"))
             ]
             compile("".join(lines), f"irodori_colab_cell_{idx}.py", "exec")
+
+    def test_modal_build_sampling_request_uses_str_ref_wav(self):
+        fake_modal = types.ModuleType("modal")
+
+        class _DummyObj:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __getattr__(self, name):
+                return lambda *a, **kw: self
+
+        fake_modal.App = _DummyObj
+        fake_modal.Volume = types.SimpleNamespace(from_name=lambda *a, **kw: _DummyObj())
+        fake_modal.Secret = types.SimpleNamespace(from_name=lambda *a, **kw: _DummyObj())
+        fake_modal.Image = types.SimpleNamespace(debian_slim=lambda *a, **kw: _DummyObj())
+        fake_modal.enter = lambda *a, **kw: (lambda fn: fn)
+        fake_modal.asgi_app = lambda *a, **kw: (lambda fn: fn)
+
+        # Fake app.cls decorator
+        class _FakeApp:
+            def __init__(self, *a, **kw):
+                pass
+
+            def cls(self, *a, **kw):
+                return lambda cls_obj: cls_obj
+
+        fake_modal.App = _FakeApp
+
+        @dataclasses.dataclass
+        class _FakeSamplingRequest:
+            text: str
+            ref_wav: str | None = None
+            style_caption: str | None = None
+
+        with patch.dict(sys.modules, {"modal": fake_modal}):
+            if "irodori_modal_app" in sys.modules:
+                del sys.modules["irodori_modal_app"]
+            import irodori_modal_app
+
+            req = irodori_modal_app._build_sampling_request(
+                _FakeSamplingRequest,
+                text="テスト",
+                ref_wav_path=Path("/voices/caster.wav"),
+                style_caption="落ち着いたトーン",
+            )
+            self.assertIsInstance(req.ref_wav, str)
+            self.assertEqual(req.ref_wav.replace("\\", "/"), "/voices/caster.wav")
+            self.assertEqual(req.style_caption, "落ち着いたトーン")
 
 
 if __name__ == "__main__":

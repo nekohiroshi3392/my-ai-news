@@ -89,11 +89,12 @@ def _build_sampling_request(SamplingRequestCls: Any, text: str, ref_wav_path: Pa
     """Build SamplingRequest while adapting to minor upstream field differences."""
     field_names = {f.name for f in dataclasses.fields(SamplingRequestCls)}
     kwargs: dict[str, Any] = {"text": text}
+    ref_wav_str = str(ref_wav_path)
 
     if "ref_wav" in field_names:
-        kwargs["ref_wav"] = ref_wav_path
+        kwargs["ref_wav"] = ref_wav_str
     elif "ref_wavs" in field_names:
-        kwargs["ref_wavs"] = [ref_wav_path]
+        kwargs["ref_wavs"] = [ref_wav_str]
 
     if style_caption and "style_caption" in field_names:
         kwargs["style_caption"] = style_caption
@@ -132,10 +133,14 @@ class IrodoriTTSService:
         if "codec_device" in key_fields:
             key_kwargs["codec_device"] = "cuda"
         if "model_precision" in key_fields:
-            key_kwargs["model_precision"] = "bf16" if torch.cuda.is_bf16_supported() else "fp16"
+            key_kwargs["model_precision"] = "bf16" if torch.cuda.is_bf16_supported() else "fp32"
 
         print(f"[INFO] Loading Irodori-TTS runtime: checkpoint={HF_CHECKPOINT}, key={key_kwargs}")
         self.runtime = InferenceRuntime.from_key(RuntimeKey(**key_kwargs))
+        try:
+            hf_cache_vol.commit()
+        except Exception as exc:
+            print(f"[WARN] hf_cache_vol.commit() after runtime init failed: {exc}")
         available = sorted(p.stem for p in VOICES_DIR.glob("*.wav")) if VOICES_DIR.exists() else []
         print(f"[INFO] Available reference voices in {VOICES_DIR}: {available}")
 
@@ -226,6 +231,7 @@ class IrodoriTTSService:
                         "audio_b64": base64.b64encode(wav_bytes).decode("ascii"),
                     })
                 except Exception as exc:
+                    print(f"[ERROR] synthesize item key={item.key} speaker={item.speaker}: {exc}")
                     errors.append({
                         "key": item.key,
                         "speaker": item.speaker,
