@@ -545,9 +545,9 @@ html, body {
 
 #slot-weather {
   left: 75%;
-  bottom: 18%;
-  height: 70%;
-  width: 26%;
+  bottom: 5%;
+  height: 88%;
+  width: 33%;
 }
 
 .char-slot.is-visible {
