@@ -30,9 +30,12 @@
 - **台本生成:** Gemini API（`SCRIPT_MODEL` 環境変数で指定可能、デフォルト `gemini-flash-latest` / `response_schema` による構造化JSON出力）
   - **番組構成:** `studio`（時間帯別挨拶） → NHKニュース3件＋討論（`discussion`） → `weather_map`（天気＋天気または記念日の短いトリビア） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
   - **誤読対策:** 画面字幕用の `text` と音声合成専用の `reading` を分離出力し、さらに `PRONUNCIATION_DICT` / `normalize_reading()` で固有名詞・略語・記号を正規化
-- **音声生成:** Gemini 3.8 Flash-Lite TTS（`TTS_MODEL` 環境変数で指定可能、デフォルト `gemini-3.8-flash-lite-tts`）
-  - **RPM制限対策:** `TTS_MIN_INTERVAL_SEC`（デフォルト `6.5` 秒＝約9.2 RPM以下）の間隔制御と、`429`/一時エラー時の指数バックオフ自動リトライ（最大5回）を実装
-  - **出力形式:** WAVファイル（`public/data/00.wav`, `01.wav`...）
+- **音声生成:**
+  - **デフォルト:** Gemini 3.8 Flash-Lite TTS（`TTS_MODEL` 環境変数で指定可能、デフォルト `gemini-3.8-flash-lite-tts`）
+  - **Irodori-TTS（オプション・クラウドGPU）:** `TTS_PROVIDER=irodori` 指定時、Modal Serverless GPU（[irodori_modal_app.py](irodori_modal_app.py) / `Aratako/Irodori-TTS-v5-Small`）の `POST /synthesize-batch` を1回呼び出して全セリフを一括合成。API障害・タイムアウト時は `IRODORI_FALLBACK_GEMINI=true` により既存の Gemini TTS へ自動フォールバック（セットアップ手順は [IRODORI_SETUP.md](IRODORI_SETUP.md)）。
+  - **試聴・声質テスト用 Colab ノートブック:** `notebooks/irodori_colab.ipynb`（無料 T4 GPU 上で3キャラのリファレンス音声テストや時報一括生成が可能）
+  - **RPM制限対策（Gemini TTS時）:** `TTS_MIN_INTERVAL_SEC`（デフォルト `6.5` 秒＝約9.2 RPM以下）の間隔制御と、`429`/一時エラー時の指数バックオフ自動リトライ（最大5回）を実装
+  - **出力形式:** WAVファイル（`public/data/00.wav`, `01.wav`... / 24kHz 16-bit mono PCM）
 - **実行モード (`--mode` / `EXECUTION_MODE`):**
   - `realtime`（デフォルト・開発用）: 同期API（`models.generate_content` + `interactions.create`）で即時生成
   - `batch`（本番運用向け）: Gemini Batch API（`client.batches.create` / 約50%コスト削減）を使用。失敗・タイムアウト時は `realtime` へ自動フォールバック
@@ -80,12 +83,16 @@ my-ai-news/
 │   └── data/                 # 自動生成される番組データ（.gitignore対象）
 │       ├── script.json       # id, weather, headlines, holidays, sns_trend, lines
 │       └── 00.wav, 01.wav, ...
-├── tests/                    # 自動テスト（test_time_signal.mjs / test_time_signals.py）
+├── tests/                    # 自動テスト（test_time_signal.mjs / test_time_signals.py / test_irodori_tts.py）
+├── notebooks/
+│   └── irodori_colab.ipynb   # Google Colab (T4 GPU) での Irodori-TTS 試聴・時報生成ノートブック
 ├── ASSETS_GUIDE.md           # キャラクター素材作成ガイド
+├── IRODORI_SETUP.md          # Irodori-TTS クラウドGPU (Modal + Colab) セットアップ手順
 ├── SCHEDULER_SETUP.md        # 外部スケジューラ（cron-job.org）設定手順
 ├── generate.py               # ニュース・天気・トレンド取得、台本・音声生成スクリプト
 ├── generate_time_signals.py  # 時報音声（15時間分）の一括バッチ生成スクリプト
+├── irodori_modal_app.py      # Modal Serverless GPU (Irodori-TTS v5-Small) Web API アプリ
 ├── requirements.txt          # Python依存パッケージ
-├── .gitignore                # .env, __pycache__/, public/data/ を除外
+├── .gitignore                # .env, __pycache__/, public/data/, voices/ を除外
 └── SPEC.md                   # 本仕様書
 ```

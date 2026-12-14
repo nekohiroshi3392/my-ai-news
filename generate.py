@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+import urllib.error
 import urllib.request
 import wave
 import xml.etree.ElementTree as ET
@@ -28,8 +29,27 @@ NHK_RSS_URL = "https://www.nhk.or.jp/rss/news/cat0.xml"
 GOOGLE_TRENDS_RSS_URL = "https://trends.google.co.jp/trending/rss?geo=JP"
 HT_NS = "https://trends.google.com/trending/rss"
 
+def _parse_bool(value):
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
 SCRIPT_MODEL = os.environ.get("SCRIPT_MODEL", "gemini-flash-latest")
 TTS_MODEL = os.environ.get("TTS_MODEL", "gemini-3.8-flash-lite-tts")
+TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "gemini").strip().lower()
+IRODORI_API_URL = os.environ.get("IRODORI_API_URL", "").strip()
+IRODORI_API_TOKEN = os.environ.get("IRODORI_API_TOKEN", "").strip()
+IRODORI_TIMEOUT_SEC = int(os.environ.get("IRODORI_TIMEOUT_SEC", "420"))
+IRODORI_FALLBACK_GEMINI = _parse_bool(os.environ.get("IRODORI_FALLBACK_GEMINI", "true"))
+
+IRODORI_STYLE_CAPTIONS = {
+    "neutral": "ニュースキャスターのように落ち着いた明瞭なトーンで、一定のペースではきはきと話す。",
+    "happy": "朝の情報番組らしく明るく親しみやすいトーンで、軽やかなテンポで話す。",
+    "serious": "真剣で落ち着いた低めのトーンで、丁寧かつ慎重に伝える。",
+}
 
 VOICE_NAMES = {
     "caster": "voice_jz7hd1spvmud",       # ご指定のカスタムボイスID
@@ -153,14 +173,6 @@ def get_jp_holidays_for_years(start_year, end_year):
         for dt, _ in jpholiday.year_holidays(year):
             dates.add(dt.isoformat())
     return sorted(dates)
-
-
-def _parse_bool(value):
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return False
-    return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
 def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot="auto", scheduled_run=False):
@@ -617,9 +629,149 @@ def synthesize_lines_batch(client, lines, timeout_sec, poll_sec):
     return completed
 
 
-def make_audio(client, lines, mode, timeout_sec, poll_sec, min_interval_sec=6.5):
+def _resolve_irodori_batch_url(api_url):
+    base = (api_url or "").strip().rstrip("/")
+    if not base:
+        return ""
+    if base.endswith("/synthesize-batch"):
+        return base
+    return f"{base}/synthesize-batch"
+
+
+def synthesize_items_irodori(
+    items,
+    out_dir,
+    api_url,
+    api_token="",
+    timeout_sec=420,
+    key_fn=None,
+    filename_fn=None,
+    max_retries=2,
+):
+    endpoint = _resolve_irodori_batch_url(api_url)
+    if not endpoint:
+        raise RuntimeError("IRODORI_API_URL is not configured")
+
+    key_fn = key_fn or (lambda idx, item: f"{idx:02d}")
+    filename_fn = filename_fn or (lambda idx, item: f"{idx:02d}.wav")
+
+    payload_items = []
+    key_to_filename = {}
+    for idx, item in enumerate(items):
+        key = str(key_fn(idx, item))
+        filename = filename_fn(idx, item)
+        emotion = item.get("emotion", "neutral")
+        spoken_text = normalize_reading(item.get("reading") or item["text"])
+        payload_items.append({
+            "key": key,
+            "speaker": item["speaker"],
+            "emotion": emotion,
+            "text": spoken_text,
+            "style_caption": IRODORI_STYLE_CAPTIONS.get(emotion, IRODORI_STYLE_CAPTIONS["neutral"]),
+        })
+        key_to_filename[key] = filename
+
+    body = json.dumps({"items": payload_items, "sample_rate": 24000}, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "my-ai-news/1.0",
+    }
+    if api_token:
+        headers["Authorization"] = f"Bearer {api_token}"
+
+    backoffs = [10, 20]
+    resp_data = None
+    for attempt in range(max_retries + 1):
+        req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as res:
+                resp_data = json.loads(res.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")[:300]
+            except Exception:
+                pass
+            if attempt < max_retries and exc.code in (500, 502, 503, 504):
+                delay = backoffs[min(attempt, len(backoffs) - 1)]
+                print(f"[WARN] Irodori TTS HTTP {exc.code} (attempt {attempt + 1}/{max_retries + 1}), retrying in {delay}s: {err_body}")
+                time.sleep(delay)
+                continue
+            raise RuntimeError(f"Irodori TTS HTTP {exc.code}: {err_body or exc.reason}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if attempt < max_retries:
+                delay = backoffs[min(attempt, len(backoffs) - 1)]
+                print(f"[WARN] Irodori TTS connection/timeout error (attempt {attempt + 1}/{max_retries + 1}), retrying in {delay}s: {exc}")
+                time.sleep(delay)
+                continue
+            raise RuntimeError(f"Irodori TTS request failed: {exc}") from exc
+
+    if not isinstance(resp_data, dict):
+        raise RuntimeError("Irodori TTS returned unexpected non-object JSON response")
+
+    for err in resp_data.get("errors") or []:
+        print(f"[WARN] Irodori TTS item error: {err}")
+
     completed = set()
-    if mode == "batch":
+    for rec in resp_data.get("results") or []:
+        key = str(rec.get("key", ""))
+        b64 = rec.get("audio_b64")
+        if key in key_to_filename and b64:
+            out_path = os.path.join(out_dir, key_to_filename[key])
+            _write_audio_bytes(base64.b64decode(b64), out_path)
+            completed.add(key)
+
+    return completed
+
+
+def make_audio(
+    client,
+    lines,
+    mode,
+    timeout_sec,
+    poll_sec,
+    min_interval_sec=6.5,
+    tts_provider=None,
+    irodori_api_url=None,
+    irodori_api_token=None,
+    irodori_timeout_sec=None,
+    fallback_gemini=None,
+):
+    provider = (tts_provider or TTS_PROVIDER or "gemini").strip().lower()
+    completed = set()
+
+    if provider == "irodori":
+        api_url = IRODORI_API_URL if irodori_api_url is None else irodori_api_url
+        api_token = IRODORI_API_TOKEN if irodori_api_token is None else irodori_api_token
+        req_timeout = IRODORI_TIMEOUT_SEC if irodori_timeout_sec is None else irodori_timeout_sec
+        allow_fallback = IRODORI_FALLBACK_GEMINI if fallback_gemini is None else fallback_gemini
+        try:
+            done_keys = synthesize_items_irodori(
+                lines,
+                OUT_DIR,
+                api_url=api_url,
+                api_token=api_token,
+                timeout_sec=req_timeout,
+            )
+            for k in done_keys:
+                completed.add(int(k))
+        except Exception as exc:
+            if not allow_fallback:
+                raise
+            print(f"[WARN] Irodori TTS failed ({exc}); falling back to Gemini TTS.")
+
+        remaining = [(i, item) for i, item in enumerate(lines) if i not in completed]
+        if remaining and not allow_fallback:
+            missing_keys = [f"{i:02d}" for i, _ in remaining]
+            raise RuntimeError(f"Irodori TTS did not complete all lines: missing={missing_keys}")
+        if remaining:
+            print(f"[WARN] Falling back to Gemini TTS for {len(remaining)} remaining line(s).")
+            if mode == "batch":
+                # Remap remaining items so batch keys match original line indices
+                # Note: synthesize_lines_batch keys by enumerate(lines); run realtime for partial fallback
+                pass
+    elif mode == "batch":
         completed = synthesize_lines_batch(client, lines, timeout_sec, poll_sec)
 
     last_call_ts = 0.0
@@ -680,6 +832,28 @@ def parse_args():
         action="store_true",
         help="Evaluate whether this scheduled run should execute, emit GITHUB_OUTPUT, and exit",
     )
+    parser.add_argument(
+        "--tts-provider",
+        choices=["gemini", "irodori"],
+        default=TTS_PROVIDER if TTS_PROVIDER in ("gemini", "irodori") else "gemini",
+        help="TTS backend provider (gemini or irodori)",
+    )
+    parser.add_argument(
+        "--irodori-url",
+        default=IRODORI_API_URL,
+        help="Irodori-TTS HTTP endpoint URL (e.g. Modal app URL)",
+    )
+    parser.add_argument(
+        "--irodori-timeout",
+        type=int,
+        default=IRODORI_TIMEOUT_SEC,
+        help="Timeout in seconds for Irodori-TTS batch HTTP request",
+    )
+    parser.add_argument(
+        "--no-irodori-fallback",
+        action="store_true",
+        help="Disable automatic fallback to Gemini TTS when Irodori-TTS fails",
+    )
     return parser.parse_args()
 
 
@@ -712,8 +886,8 @@ def main():
 
     os.makedirs(OUT_DIR, exist_ok=True)
     print(
-        f"[INFO] mode={args.mode}, script_model={SCRIPT_MODEL}, tts_model={TTS_MODEL}, "
-        f"tts_interval={args.tts_interval}s"
+        f"[INFO] mode={args.mode}, tts_provider={args.tts_provider}, script_model={SCRIPT_MODEL}, "
+        f"tts_model={TTS_MODEL}, tts_interval={args.tts_interval}s"
     )
     weather_info = fetch_weather(day_offset=schedule_info["day_offset"])
     headline_list = fetch_nhk_headlines(limit=3)
@@ -741,6 +915,10 @@ def main():
         args.batch_timeout,
         args.batch_poll,
         min_interval_sec=args.tts_interval,
+        tts_provider=args.tts_provider,
+        irodori_api_url=args.irodori_url,
+        irodori_timeout_sec=args.irodori_timeout,
+        fallback_gemini=False if args.no_irodori_fallback else IRODORI_FALLBACK_GEMINI,
     )
 
     target_date = schedule_info["target_date"]

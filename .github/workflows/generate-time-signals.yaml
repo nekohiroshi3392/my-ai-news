@@ -27,6 +27,15 @@ on:
         options:
           - 'false'
           - 'true'
+      tts_provider:
+        description: 'TTS provider (default: use repository variable TTS_PROVIDER or gemini)'
+        required: false
+        default: 'default'
+        type: choice
+        options:
+          - default
+          - gemini
+          - irodori
 
 permissions:
   contents: write
@@ -48,6 +57,11 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TTS_MODEL: ${{ vars.TTS_MODEL || 'gemini-3.8-flash-lite-tts' }}
+          TTS_PROVIDER: ${{ github.event.inputs.tts_provider && github.event.inputs.tts_provider != 'default' && github.event.inputs.tts_provider || vars.TTS_PROVIDER || 'gemini' }}
+          IRODORI_API_URL: ${{ vars.IRODORI_API_URL || '' }}
+          IRODORI_API_TOKEN: ${{ secrets.IRODORI_API_TOKEN || '' }}
+          IRODORI_TIMEOUT_SEC: ${{ vars.IRODORI_TIMEOUT_SEC || '420' }}
+          IRODORI_FALLBACK_GEMINI: ${{ vars.IRODORI_FALLBACK_GEMINI || 'true' }}
           TTS_MIN_INTERVAL_SEC: ${{ vars.TTS_MIN_INTERVAL_SEC || '6.5' }}
         run: |
           FORCE_FLAG=""

@@ -29,6 +29,15 @@ on:
         options:
           - 'false'
           - 'true'
+      tts_provider:
+        description: 'TTS provider (default: use repository variable TTS_PROVIDER or gemini)'
+        required: false
+        default: 'default'
+        type: choice
+        options:
+          - default
+          - gemini
+          - irodori
   # GitHub Actions の schedule(cron) は混雑時に十数時間遅延・欠落するため停止し、
   # 外部スケジューラ（cron-job.org）から workflow_dispatch で定刻起動する運用へ移行。
   # 設定手順は SCHEDULER_SETUP.md を参照。
@@ -77,6 +86,11 @@ jobs:
           EXECUTION_MODE: ${{ github.event.inputs.mode || 'realtime' }}
           SCRIPT_MODEL: ${{ vars.SCRIPT_MODEL || 'gemini-flash-latest' }}
           TTS_MODEL: ${{ vars.TTS_MODEL || 'gemini-3.8-flash-lite-tts' }}
+          TTS_PROVIDER: ${{ github.event.inputs.tts_provider && github.event.inputs.tts_provider != 'default' && github.event.inputs.tts_provider || vars.TTS_PROVIDER || 'gemini' }}
+          IRODORI_API_URL: ${{ vars.IRODORI_API_URL || '' }}
+          IRODORI_API_TOKEN: ${{ secrets.IRODORI_API_TOKEN || '' }}
+          IRODORI_TIMEOUT_SEC: ${{ vars.IRODORI_TIMEOUT_SEC || '420' }}
+          IRODORI_FALLBACK_GEMINI: ${{ vars.IRODORI_FALLBACK_GEMINI || 'true' }}
           TTS_MIN_INTERVAL_SEC: ${{ vars.TTS_MIN_INTERVAL_SEC || '6.5' }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}

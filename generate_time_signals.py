@@ -6,15 +6,21 @@ import time
 from datetime import datetime
 
 from generate import (
+    IRODORI_API_TOKEN,
+    IRODORI_API_URL,
+    IRODORI_FALLBACK_GEMINI,
+    IRODORI_TIMEOUT_SEC,
     JST,
     TONE_GUIDE,
     TTS_MODEL,
+    TTS_PROVIDER,
     VOICE_NAMES,
     _extract_audio_b64_from_batch_record,
     _wait_batch_job,
     _write_audio_bytes,
     get_jp_holidays_for_years,
     normalize_reading,
+    synthesize_items_irodori,
     synthesize_line_realtime,
 )
 
@@ -174,7 +180,22 @@ def synthesize_time_signals_batch(client, items, out_dir, timeout_sec, poll_sec)
     return completed
 
 
-def generate_audio_files(client, items, out_dir, mode, timeout_sec, poll_sec, min_interval_sec=6.5, force=False):
+def generate_audio_files(
+    client,
+    items,
+    out_dir,
+    mode,
+    timeout_sec,
+    poll_sec,
+    min_interval_sec=6.5,
+    force=False,
+    tts_provider=None,
+    irodori_api_url=None,
+    irodori_api_token=None,
+    irodori_timeout_sec=None,
+    fallback_gemini=None,
+    client_factory=None,
+):
     pending = []
     for item in items:
         out_path = os.path.join(out_dir, item["filename"])
@@ -187,9 +208,51 @@ def generate_audio_files(client, items, out_dir, mode, timeout_sec, poll_sec, mi
         print("[INFO] All requested time signal WAV files already exist.")
         return
 
+    provider = (tts_provider or TTS_PROVIDER or "gemini").strip().lower()
     completed = set()
+
+    if provider == "irodori":
+        api_url = IRODORI_API_URL if irodori_api_url is None else irodori_api_url
+        api_token = IRODORI_API_TOKEN if irodori_api_token is None else irodori_api_token
+        req_timeout = IRODORI_TIMEOUT_SEC if irodori_timeout_sec is None else irodori_timeout_sec
+        allow_fallback = IRODORI_FALLBACK_GEMINI if fallback_gemini is None else fallback_gemini
+        try:
+            done_keys = synthesize_items_irodori(
+                pending,
+                out_dir,
+                api_url=api_url,
+                api_token=api_token,
+                timeout_sec=req_timeout,
+                key_fn=lambda idx, item: f"{item['hour']:02d}",
+                filename_fn=lambda idx, item: item["filename"],
+            )
+            for k in done_keys:
+                completed.add(int(k))
+        except Exception as exc:
+            if not allow_fallback:
+                raise
+            print(f"[WARN] Irodori time signal TTS failed ({exc}); falling back to Gemini TTS.")
+
+        remaining = [item for item in pending if item["hour"] not in completed]
+        if not remaining:
+            return
+        if not allow_fallback:
+            missing = [f"{item['hour']:02d}" for item in remaining]
+            raise RuntimeError(f"Irodori time signal TTS did not complete all hours: missing={missing}")
+        pending = remaining
+        if client is None:
+            if client_factory is not None:
+                client = client_factory()
+            else:
+                from google import genai
+
+                client = genai.Client(
+                    api_key=os.environ["GEMINI_API_KEY"],
+                    http_options={"api_version": "v1beta"},
+                )
+
     if mode == "batch":
-        completed = synthesize_time_signals_batch(client, pending, out_dir, timeout_sec, poll_sec)
+        completed.update(synthesize_time_signals_batch(client, pending, out_dir, timeout_sec, poll_sec))
 
     last_call_ts = 0.0
     for item in pending:
@@ -296,7 +359,38 @@ def parse_args():
         default=float(os.environ.get("TTS_MIN_INTERVAL_SEC", "6.5")),
         help="Minimum interval in seconds between realtime TTS API requests",
     )
+    parser.add_argument(
+        "--tts-provider",
+        choices=["gemini", "irodori"],
+        default=TTS_PROVIDER if TTS_PROVIDER in ("gemini", "irodori") else "gemini",
+        help="TTS backend provider (gemini or irodori)",
+    )
+    parser.add_argument(
+        "--irodori-url",
+        default=IRODORI_API_URL,
+        help="Irodori-TTS HTTP endpoint URL (e.g. Modal app URL)",
+    )
+    parser.add_argument(
+        "--irodori-timeout",
+        type=int,
+        default=IRODORI_TIMEOUT_SEC,
+        help="Timeout in seconds for Irodori-TTS batch HTTP request",
+    )
+    parser.add_argument(
+        "--no-irodori-fallback",
+        action="store_true",
+        help="Disable automatic fallback to Gemini TTS when Irodori-TTS fails",
+    )
     return parser.parse_args()
+
+
+def _create_gemini_client():
+    from google import genai
+
+    return genai.Client(
+        api_key=os.environ["GEMINI_API_KEY"],
+        http_options={"api_version": "v1beta"},
+    )
 
 
 def main():
@@ -306,15 +400,10 @@ def main():
     os.makedirs(args.out_dir, exist_ok=True)
 
     if not args.manifest_only:
-        from google import genai
-
-        client = genai.Client(
-            api_key=os.environ["GEMINI_API_KEY"],
-            http_options={"api_version": "v1beta"},
-        )
+        client = _create_gemini_client() if args.tts_provider == "gemini" else None
         print(
             f"[INFO] Generating time signals: hours={hours}, speaker={args.speaker}, "
-            f"mode={args.mode}, tts_model={TTS_MODEL}, out_dir={args.out_dir}"
+            f"mode={args.mode}, tts_provider={args.tts_provider}, tts_model={TTS_MODEL}, out_dir={args.out_dir}"
         )
         generate_audio_files(
             client=client,
@@ -325,6 +414,11 @@ def main():
             poll_sec=args.batch_poll,
             min_interval_sec=args.tts_interval,
             force=args.force,
+            tts_provider=args.tts_provider,
+            irodori_api_url=args.irodori_url,
+            irodori_timeout_sec=args.irodori_timeout,
+            fallback_gemini=False if args.no_irodori_fallback else IRODORI_FALLBACK_GEMINI,
+            client_factory=_create_gemini_client,
         )
 
     write_manifest(
