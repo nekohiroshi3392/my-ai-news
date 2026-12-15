@@ -16,6 +16,29 @@ const DEMO_PROGRAM = {
     "冬型の気圧配置が緩み、日中は穏やかな晴れの予想",
     "省エネ家電の買い替え支援、今月末で申請締切へ",
   ],
+  sports: [
+    {
+      category: "サッカー",
+      title: "日本プロサッカー選手会 設立30年を祝う式典",
+      summary: "選手の処遇改善などにあたってきた日本プロサッカー選手会が設立30年を迎え、記念式典におよそ200人が出席しました。",
+      presenter: "caster",
+      source: "NHK スポーツ",
+    },
+    {
+      category: "NBA",
+      title: "八村塁がスパーズ戦で14得点 チームは延長で惜敗",
+      summary: "NBAクリッパーズの八村塁選手はスパーズ戦で14得点をあげましたが、チームは延長戦の末に敗れ4連敗となりました。",
+      presenter: "caster",
+      source: "NHK スポーツ",
+    },
+    {
+      category: "スノーボード",
+      title: "W杯スロープスタイル第1戦で村瀬心椛が優勝",
+      summary: "アメリカで行われたワールドカップ開幕戦の女子スロープスタイル決勝で、村瀬心椛選手が優勝を飾りました。",
+      presenter: "commentator",
+      source: "NHK スポーツ",
+    },
+  ],
   sns_trend: {
     keyword: "#朝活ルーティン",
     summary: "温かい白湯や5分ストレッチなど、無理なく続く朝の習慣がSNSで話題に。",
@@ -51,6 +74,30 @@ const DEMO_PROGRAM = {
       durationMs: 2600,
     },
     {
+      speaker: "caster",
+      scene: "sports",
+      emotion: "happy",
+      sports_index: 0,
+      text: "続いてスポーツニュースです。日本プロサッカー選手会が設立30年を祝う式典を開き、およそ200人が出席しました。",
+      durationMs: 3200,
+    },
+    {
+      speaker: "caster",
+      scene: "sports",
+      emotion: "neutral",
+      sports_index: 1,
+      text: "バスケットボールNBAでは、クリッパーズの八村塁選手がスパーズ戦で14得点をあげましたが、チームは延長で惜しくも敗れています。",
+      durationMs: 3300,
+    },
+    {
+      speaker: "commentator",
+      scene: "sports",
+      emotion: "happy",
+      sports_index: 2,
+      text: "村瀬心椛選手に注目しているのですが、W杯の開幕戦でいきなり優勝を決めたのは見事ですね。シーズン序盤のこの勢いが今後さらに効いてきそうです。",
+      durationMs: 3600,
+    },
+    {
       speaker: "weather",
       scene: "weather_map",
       emotion: "happy",
@@ -75,6 +122,7 @@ let isPlaying = false;
 let latestProgramData = null;
 let manualMouthState = null;
 let scheduledTimerId = null;
+let demoSportsPreviewIdx = 0;
 
 const playBtn = document.getElementById("playBtn");
 const bannerEl = document.getElementById("autoplay-banner");
@@ -102,6 +150,7 @@ function hydrateProgramMeta(data) {
   if (!data) return;
   if (data.weather) stage.updateWeather(data.weather);
   if (data.headlines) stage.updateHeadlines(data.headlines);
+  stage.updateSports(data.sports || []);
   if (data.sns_trend) stage.updateSnsTrend(data.sns_trend);
   if (Array.isArray(data.holidays)) timeSignal.updateHolidays(data.holidays);
 }
@@ -275,11 +324,38 @@ function setupControls() {
     btn.addEventListener("click", () => {
       stopPlayback();
       const scene = btn.getAttribute("data-test-scene");
+      if (scene !== "sports") {
+        demoSportsPreviewIdx = 0;
+      }
       if (scene === "idle") {
         stage.setIdle(DEMO_PROGRAM.weather, DEMO_PROGRAM.headlines);
         return;
       }
       hydrateProgramMeta(DEMO_PROGRAM);
+      if (scene === "sports") {
+        const articles = DEMO_PROGRAM.sports || [];
+        const idx = articles.length > 0 ? demoSportsPreviewIdx % articles.length : 0;
+        const article = articles[idx];
+        const speaker = article?.presenter === "commentator" ? "commentator" : "caster";
+        const previewText = article
+          ? `[テスト表示] スポーツ (${idx + 1}/${articles.length}): ${article.title}`
+          : "[テスト表示] シーン: sports";
+        stage.presentLine(
+          {
+            speaker,
+            scene: "sports",
+            emotion: speaker === "commentator" ? "happy" : "neutral",
+            sports_index: idx,
+            text: previewText,
+          },
+          0,
+          1
+        );
+        if (articles.length > 0) {
+          demoSportsPreviewIdx = (idx + 1) % articles.length;
+        }
+        return;
+      }
       const speaker =
         scene === "weather_map"
           ? "weather"

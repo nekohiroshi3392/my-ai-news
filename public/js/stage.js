@@ -1,5 +1,10 @@
 import { CharacterView } from "./character.js";
 import { IdleDirector } from "./idle-director.js";
+import {
+  buildTickerText,
+  normalizeSportsArticles,
+  resolveSportsArticleIndex,
+} from "./sports.js";
 
 const SPEAKER_META = {
   caster: { label: "キャスター", roleClass: "role-caster" },
@@ -13,6 +18,7 @@ const SCENE_BADGES = {
   time_signal: "TIME SIGNAL / 時報",
   studio: "STUDIO / ニュース",
   discussion: "DISCUSSION / 解説",
+  sports: "SPORTS / スポーツ",
   weather_map: "WEATHER / お天気",
   sns_trend: "SNS TREND / 話題",
 };
@@ -31,6 +37,15 @@ export class BroadcastStage {
     this.idleWeatherIcon = document.getElementById("idle-weather-icon");
     this.idleWeatherSummary = document.getElementById("idle-weather-summary");
     this.topicListEl = document.getElementById("topic-list");
+
+    this.sportsPanelEl = document.getElementById("sports-panel");
+    this.sportsCounterEl = document.getElementById("sports-counter");
+    this.sportsCategoryEl = document.getElementById("sports-category");
+    this.sportsRoleBadgeEl = document.getElementById("sports-role-badge");
+    this.sportsTitleEl = document.getElementById("sports-title");
+    this.sportsSummaryEl = document.getElementById("sports-summary");
+    this.sportsDotsEl = document.getElementById("sports-dots");
+    this.sportsSourceEl = document.getElementById("sports-source");
 
     this.weatherIconEl = document.getElementById("weather-icon");
     this.weatherTextEl = document.getElementById("weather-text");
@@ -56,6 +71,9 @@ export class BroadcastStage {
     };
     this.idleDirector = new IdleDirector(this);
     this.manualOutfitOverride = false;
+    this._headlines = [];
+    this._sportsArticles = [];
+    this._activeSportsIndex = 0;
 
     this._startClock();
   }
@@ -164,15 +182,79 @@ export class BroadcastStage {
     this.selectWeatherOutfit(weather);
   }
 
+  _renderTicker() {
+    const tickerText = buildTickerText(this._headlines, this._sportsArticles);
+    if (tickerText) {
+      this.tickerContentEl.textContent = tickerText;
+    }
+  }
+
   updateHeadlines(headlines) {
     if (!Array.isArray(headlines) || headlines.length === 0) return;
+    this._headlines = headlines;
     this.topicListEl.innerHTML = "";
     for (const h of headlines) {
       const li = document.createElement("li");
       li.textContent = h;
       this.topicListEl.appendChild(li);
     }
-    this.tickerContentEl.textContent = headlines.join("  ｜  ");
+    this._renderTicker();
+  }
+
+  updateSports(sports) {
+    this._sportsArticles = normalizeSportsArticles(sports);
+    this._activeSportsIndex = 0;
+    if (this._sportsArticles.length > 0) {
+      this.showSportsArticle(0);
+    } else if (this.sportsPanelEl) {
+      this.sportsPanelEl.classList.remove("is-commentator-pick");
+      if (this.sportsCounterEl) this.sportsCounterEl.textContent = "";
+      if (this.sportsCategoryEl) this.sportsCategoryEl.textContent = "スポーツ";
+      if (this.sportsRoleBadgeEl) this.sportsRoleBadgeEl.classList.add("hidden");
+      if (this.sportsTitleEl) this.sportsTitleEl.textContent = "スポーツニュース";
+      if (this.sportsSummaryEl) this.sportsSummaryEl.textContent = "";
+      if (this.sportsDotsEl) this.sportsDotsEl.innerHTML = "";
+    }
+    this._renderTicker();
+  }
+
+  showSportsArticle(index) {
+    const articles = this._sportsArticles;
+    if (!Array.isArray(articles) || articles.length === 0) return;
+    const safeIdx = Math.max(0, Math.min(articles.length - 1, Number(index) || 0));
+    this._activeSportsIndex = safeIdx;
+    const article = articles[safeIdx];
+    const isPick = article.presenter === "commentator";
+
+    if (this.sportsCounterEl) {
+      this.sportsCounterEl.textContent = `${safeIdx + 1} / ${articles.length}`;
+    }
+    if (this.sportsCategoryEl) {
+      this.sportsCategoryEl.textContent = article.category || "スポーツ";
+    }
+    if (this.sportsRoleBadgeEl) {
+      this.sportsRoleBadgeEl.classList.toggle("hidden", !isPick);
+    }
+    if (this.sportsPanelEl) {
+      this.sportsPanelEl.classList.toggle("is-commentator-pick", isPick);
+    }
+    if (this.sportsTitleEl) {
+      this.sportsTitleEl.textContent = article.title;
+    }
+    if (this.sportsSummaryEl) {
+      this.sportsSummaryEl.textContent = article.summary;
+    }
+    if (this.sportsSourceEl) {
+      this.sportsSourceEl.textContent = article.source || "NHK スポーツ";
+    }
+    if (this.sportsDotsEl) {
+      this.sportsDotsEl.innerHTML = "";
+      for (let i = 0; i < articles.length; i++) {
+        const dot = document.createElement("span");
+        dot.className = i === safeIdx ? "sports-dot active" : "sports-dot";
+        this.sportsDotsEl.appendChild(dot);
+      }
+    }
   }
 
   updateSnsTrend(snsTrend) {
@@ -189,7 +271,15 @@ export class BroadcastStage {
   }
 
   _applySceneClasses(scene) {
-    const validScenes = ["idle", "time_signal", "studio", "discussion", "weather_map", "sns_trend"];
+    const validScenes = [
+      "idle",
+      "time_signal",
+      "studio",
+      "discussion",
+      "sports",
+      "weather_map",
+      "sns_trend",
+    ];
     const target = validScenes.includes(scene) ? scene : "studio";
     this.appEl.classList.remove(...validScenes.map((s) => `scene-${s}`));
     this.appEl.classList.add(`scene-${target}`);
@@ -259,7 +349,7 @@ export class BroadcastStage {
       return;
     }
 
-    if (scene === "studio" || scene === "discussion") {
+    if (scene === "studio" || scene === "discussion" || scene === "sports") {
       this.characters.caster.setVisible(true);
       this.characters.commentator.setVisible(true);
       this.characters.weather.setVisible(false);
@@ -277,6 +367,16 @@ export class BroadcastStage {
         const listener = speaker === "caster" ? this.characters.commentator : this.characters.caster;
         if (listener.emotion === "serious") {
           listener.setEmotion("neutral");
+        }
+      }
+      if (scene === "sports") {
+        const sportsIdx = resolveSportsArticleIndex(
+          this._sportsArticles,
+          line,
+          this._activeSportsIndex
+        );
+        if (sportsIdx >= 0) {
+          this.showSportsArticle(sportsIdx);
         }
       }
       return;

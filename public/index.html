@@ -71,6 +71,24 @@
         </ul>
       </section>
 
+      <!-- Sports News Panel -->
+      <section id="sports-panel" class="info-panel" aria-label="スポーツニュース">
+        <div class="sports-header-row">
+          <div class="panel-eyebrow sports-eyebrow">SPORTS NEWS</div>
+          <span id="sports-counter" class="sports-counter">1 / 3</span>
+        </div>
+        <div class="sports-badges">
+          <span id="sports-category" class="sports-category-badge">スポーツ</span>
+          <span id="sports-role-badge" class="sports-role-badge hidden">COMMENTATOR'S PICK</span>
+        </div>
+        <h2 id="sports-title" class="sports-title">スポーツニュースを読み込み中...</h2>
+        <p id="sports-summary" class="sports-summary">最新のスポーツ情報をお届けします。</p>
+        <div class="sports-footer">
+          <div id="sports-dots" class="sports-dots" aria-hidden="true"></div>
+          <span id="sports-source" class="sports-source-tag">NHK スポーツ</span>
+        </div>
+      </section>
+
       <!-- Weather Panel -->
       <section id="weather-panel" class="info-panel" aria-label="高松市の天気予報">
         <div class="panel-eyebrow">WEATHER FORECAST</div>
@@ -145,7 +163,7 @@
         <button id="closeDemoBtn" type="button" class="btn-icon-sm" aria-label="閉じる">✕</button>
       </div>
       <div class="drawer-section">
-        <button id="demoPlayBtn" type="button" class="btn-accent full-width">▶ 全5シーン デモ番組を再生</button>
+        <button id="demoPlayBtn" type="button" class="btn-accent full-width">▶ 全6シーン デモ番組を再生</button>
         <button id="demoStopBtn" type="button" class="btn-secondary full-width">■ 停止して待機へ戻る</button>
       </div>
       <div class="drawer-section">
@@ -154,6 +172,7 @@
           <button type="button" data-test-scene="idle">idle</button>
           <button type="button" data-test-scene="studio">studio</button>
           <button type="button" data-test-scene="discussion">discussion</button>
+          <button type="button" data-test-scene="sports">sports</button>
           <button type="button" data-test-scene="weather_map">weather</button>
           <button type="button" data-test-scene="sns_trend">sns_trend</button>
         </div>

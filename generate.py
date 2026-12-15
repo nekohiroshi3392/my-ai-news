@@ -1,5 +1,6 @@
 import argparse
 import base64
+import html
 import json
 import os
 import re
@@ -26,6 +27,7 @@ WEATHER_URL = (
     "&timezone=Asia%2FTokyo&forecast_days=2"
 )
 NHK_RSS_URL = "https://www.nhk.or.jp/rss/news/cat0.xml"
+NHK_SPORTS_RSS_URL = "https://www.nhk.or.jp/rss/news/cat7.xml"
 GOOGLE_TRENDS_RSS_URL = "https://trends.google.co.jp/trending/rss?geo=JP"
 HT_NS = "https://trends.google.com/trending/rss"
 
@@ -77,6 +79,15 @@ PRONUNCIATION_REGEX_RULES = [
     (re.compile(r"(?<![A-Za-z])NHK(?![A-Za-z])"), "エヌエイチケー"),
     (re.compile(r"(?<![A-Za-z])GDP(?![A-Za-z])"), "ジーディーピー"),
     (re.compile(r"(?<![A-Za-z])IT(?![A-Za-z])"), "アイティー"),
+    (re.compile(r"(?<![A-Za-z])W杯"), "ワールドカップ"),
+    (re.compile(r"(?<![A-Za-z])MLB(?![A-Za-z])"), "エムエルビー"),
+    (re.compile(r"(?<![A-Za-z])NBA(?![A-Za-z])"), "エヌビーエー"),
+    (re.compile(r"(?<![A-Za-z])NPB(?![A-Za-z])"), "エヌピービー"),
+    (re.compile(r"(?<![A-Za-z])WBC(?![A-Za-z])"), "ダブリュービーシー"),
+    (re.compile(r"(?<![A-Za-z])MVP(?![A-Za-z])"), "エムブイピー"),
+    (re.compile(r"(?<![A-Za-z])FIFA(?![A-Za-z])"), "フィファ"),
+    (re.compile(r"(?<![A-Za-z])Jリーグ"), "ジェイリーグ"),
+    (re.compile(r"(?<![A-Za-z])Bリーグ"), "ビーリーグ"),
     (re.compile(r"℃"), "度"),
     (re.compile(r"[%％]"), "パーセント"),
     (re.compile(r"[#＃]"), ""),
@@ -108,6 +119,22 @@ def normalize_text_for_irodori(text):
 SCRIPT_RESPONSE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
+        "sports": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "category": {"type": "STRING"},
+                    "title": {"type": "STRING"},
+                    "summary": {"type": "STRING"},
+                    "presenter": {
+                        "type": "STRING",
+                        "enum": ["caster", "commentator"],
+                    },
+                },
+                "required": ["category", "title", "summary", "presenter"],
+            },
+        },
         "sns_trend": {
             "type": "OBJECT",
             "properties": {
@@ -127,12 +154,13 @@ SCRIPT_RESPONSE_SCHEMA = {
                     },
                     "scene": {
                         "type": "STRING",
-                        "enum": ["studio", "discussion", "weather_map", "sns_trend"],
+                        "enum": ["studio", "discussion", "sports", "weather_map", "sns_trend"],
                     },
                     "emotion": {
                         "type": "STRING",
                         "enum": ["neutral", "happy", "serious"],
                     },
+                    "sports_index": {"type": "INTEGER"},
                     "text": {"type": "STRING"},
                     "reading": {"type": "STRING"},
                 },
@@ -140,7 +168,7 @@ SCRIPT_RESPONSE_SCHEMA = {
             },
         },
     },
-    "required": ["sns_trend", "lines"],
+    "required": ["sports", "sns_trend", "lines"],
 }
 
 
@@ -277,11 +305,66 @@ def fetch_weather(day_offset=0):
     }
 
 
+def _clean_rss_text(text):
+    if not text:
+        return ""
+    cleaned = html.unescape(str(text))
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.strip()
+
+
+def _is_duplicate_title(title, seen_titles):
+    for other in seen_titles:
+        if title == other:
+            return True
+        if len(title) >= 8 and len(other) >= 8 and (title.startswith(other) or other.startswith(title)):
+            return True
+    return False
+
+
 def fetch_nhk_headlines(limit=3):
     import feedparser
 
     feed = feedparser.parse(NHK_RSS_URL)
     return [e.title for e in feed.entries[:limit]]
+
+
+def fetch_nhk_sports_news(limit=8, exclude_titles=None):
+    """NHKスポーツRSSから見出しとリード文を取得する（失敗時は空リストを返す）"""
+    try:
+        import feedparser
+
+        feed = feedparser.parse(NHK_SPORTS_RSS_URL)
+        excluded = [_clean_rss_text(t) for t in (exclude_titles or []) if _clean_rss_text(t)]
+        seen = list(excluded)
+        items = []
+        for entry in getattr(feed, "entries", []) or []:
+            raw_title = (
+                entry.get("title", "")
+                if isinstance(entry, dict)
+                else getattr(entry, "title", "")
+            )
+            title = _clean_rss_text(raw_title)
+            if not title or _is_duplicate_title(title, seen):
+                continue
+            raw_summary = (
+                entry.get("summary") or entry.get("description") or ""
+                if isinstance(entry, dict)
+                else getattr(entry, "summary", "") or getattr(entry, "description", "") or ""
+            )
+            summary = _clean_rss_text(raw_summary)
+            items.append({
+                "title": title,
+                "summary": summary,
+            })
+            seen.append(title)
+            if len(items) >= limit:
+                break
+        return items
+    except Exception as exc:
+        print(f"[WARN] Failed to fetch NHK sports RSS: {exc}")
+        return []
 
 
 def fetch_sns_trends(limit=8):
@@ -316,7 +399,7 @@ def fetch_sns_trends(limit=8):
         return []
 
 
-def build_prompt(headlines_list, weather_info, trends, slot="morning", target_date=None):
+def build_prompt(headlines_list, weather_info, trends, slot="morning", target_date=None, sports_news=None):
     target_date = target_date or datetime.now(JST).date()
     weekday_str = WEEKDAYS_JA[target_date.weekday()]
     holiday_name = get_jp_holiday_name(target_date)
@@ -343,6 +426,33 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
     program_label, opening_guide, closing_guide = slot_guides.get(slot, slot_guides["morning"])
 
     headlines = "\n".join([f"- {t}" for t in headlines_list])
+
+    sports_items = [s for s in (sports_news or []) if isinstance(s, dict) and s.get("title")]
+    if sports_items:
+        sports_lines = []
+        for s in sports_items:
+            lead = f" / リード: {s['summary']}" if s.get("summary") else ""
+            sports_lines.append(f"- 見出し: {s['title']}{lead}")
+        sports_block = "\n".join(sports_lines)
+    else:
+        sports_block = "- （取得できなかったため、スポーツニュースコーナーは省略し sports は [] にしてください）"
+
+    if len(sports_items) >= 3:
+        sports_flow_guide = """3. 【スポーツニュースコーナー（scene: "sports"）】
+   - 下記の「スポーツニュース候補」から重複のない3件を選び、出力JSONの "sports" 配列に格納する（index 0・1は presenter: "caster"、index 2は presenter: "commentator"）。
+   - 各記事の "category" には短い競技・リーグ名（例: サッカー、プロ野球、NBA、スキー 等）、"title" には画面用の見出し（20〜36文字程度）、"summary" には画面カード用の2〜3行の簡潔な記事要約（55〜95文字程度）を入れること。
+   - **キャスター単独パート（sports_index: 0, 1）**: casterが単独で2件を順番に記事としてテンポよく読み上げる（各記事1〜2セリフ、emotion は明るい話題なら "happy" または "neutral"、commentatorとの掛け合いは行わない）。
+   - **コメンテーター注目パート（sports_index: 2）**: 続いてcommentatorが、casterが読んだ2件以外の候補から別の1件を選んで紹介・コメントする（1〜2セリフ、speaker は "commentator" のみ）。
+   - **コメンテーターの語り口ルール**: 単なる原稿読みではなく、解説者自身の目線で自然に切り込むこと。毎回同じ大袈裟な言い回しにならないよう、記事の主題に合わせて自然な導入（例：「私が今注目しているのは〜」「個人的に気になっているのが〜」「この試合で注目なのが〜」「勝負のポイントとして見たいのが〜」「〇〇選手に注目しているのですが〜」など）を使い分け、見どころ・勝負の鍵・背景への視点を1つ添えること。
+   - **事実厳守**: 勝敗・スコア・順位・選手名・チーム名は必ず下記の見出し・リード文に記載された事実のみを用い、記載のない数値や結果を創作しないこと。"""
+    elif sports_items:
+        sports_flow_guide = """3. 【スポーツニュースコーナー（scene: "sports"）】
+   - 下記の「スポーツニュース候補」から最大2件を "sports" 配列に格納し（presenter はすべて "caster"）、casterが単独で記事としてテンポよく読み上げる（各記事1〜2セリフ、sports_index は 0 から順に設定、commentatorパートは省略）。
+   - **事実厳守**: 勝敗・スコア・順位・選手名・チーム名は必ず下記の見出し・リード文に記載された事実のみを用い、記載のない数値や結果を創作しないこと。"""
+    else:
+        sports_flow_guide = """3. 【スポーツニュースコーナー（今回は省略）】
+   - スポーツニュース候補が取得できなかったため、出力JSONの "sports" は空配列 [] とし、scene: "sports" のセリフは出力しないこと。"""
+
     if trends:
         trend_lines = []
         for t in trends:
@@ -354,7 +464,7 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
         trends_block = "- （取得できなかったため、季節や生活にまつわる身近でポジティブな話題を1つ選んでください）"
 
     return f"""
-以下のニュース見出し・天気情報・SNS急上昇トレンド候補から、{program_label}の短い台本をJSONで作成してください。
+以下のニュース見出し・スポーツニュース候補・天気情報・SNS急上昇トレンド候補から、{program_label}の短い台本をJSONで作成してください。
 本日の放送日: {date_label}
 
 【出演者】
@@ -364,23 +474,27 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
 
 【番組の流れ】
 1. casterの挨拶（scene: "studio"、{opening_guide}）
-2. 3件のニュースを順番に紹介。各ニュースをcasterが読み上げた直後に、casterとcommentatorで2〜3往復の短い討論・意見交換を行う（討論中は scene: "discussion"）。
-3. casterからお天気コーナーへバトンタッチし、weatherが今日の天気と服装アドバイスを伝える（scene: "weather_map"）。
+2. 3件の総合ニュースを順番に紹介。各ニュースをcasterが読み上げた直後に、casterとcommentatorで2〜3往復の短い討論・意見交換を行う（討論中は scene: "discussion"）。
+{sports_flow_guide}
+4. casterからお天気コーナーへバトンタッチし、weatherが今日の天気と服装アドバイスを伝える（scene: "weather_map"）。
    - さらにweatherのお天気コーナーの最後に、**今日の天気（天候・気温・季節感など）または今日の日付（{target_date.month}月{target_date.day}日・祝日や広く知られた記念日・歳時記）にまつわる短いトリビア（豆知識）**を1〜2文で親しみやすく紹介してコーナーを締める（セリフは「天気と服装」と「トリビア」の2セリフに分けても可）。
    - ※ 存在があいまいなマイナー記念日は捏造せず、広く知られた記念日・祝日・季節や天気の確かな豆知識を選ぶこと。
-4. 【SNSトレンド＆番組の締め（scene: "sns_trend"）】
-   - casterが1人で、下記の「SNSトレンド候補」から直前のNHKニュース3件と重複せず、締めにふさわしい明るめ・興味深い話題を1つ選んで紹介する（暗い事件・事故は避ける）。
+5. 【SNSトレンド＆番組の締め（scene: "sns_trend"）】
+   - casterが1人で、下記の「SNSトレンド候補」から直前の総合ニュース3件およびスポーツニュースと重複せず、締めにふさわしい明るめ・興味深い話題を1つ選んで紹介する（暗い事件・事故は避ける）。
    - トピックの簡単な紹介と、caster自身のちょっとした感想を述べ、そのまま{closing_guide}。
    - ※ このコーナー（scene: "sns_trend"）ではcommentatorとの掛け合いは行わず、speakerは必ず "caster" のみにすること。
 
 【出力形式（JSONのみ・余計な説明不要）】
 {{
+  "sports": [
+    {{"category": "競技・リーグ名", "title": "画面カード用の記事見出し", "summary": "画面カード用の2〜3行要約（55〜95文字程度）", "presenter": "caster"|"commentator"}}
+  ],
   "sns_trend": {{
     "keyword": "選んだSNSトレンドキーワード（短く）",
     "summary": "画面パネル用の1文要約（30〜50文字程度）"
   }},
   "lines": [
-    {{"speaker": "caster"|"commentator"|"weather", "scene": "studio"|"discussion"|"weather_map"|"sns_trend", "emotion": "neutral"|"happy"|"serious", "text": "画面字幕用の自然な日本語文", "reading": "音声合成用の読み上げ文"}}
+    {{"speaker": "caster"|"commentator"|"weather", "scene": "studio"|"discussion"|"sports"|"weather_map"|"sns_trend", "emotion": "neutral"|"happy"|"serious", "sports_index": 0, "text": "画面字幕用の自然な日本語文", "reading": "音声合成用の読み上げ文"}}
   ]
 }}
 
@@ -388,16 +502,20 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
 - 1セリフはテンポよく1〜2文（40〜80文字程度）に収めること。
 - 単なる相槌ではなく、討論では異なる視点や具体的な論点を1つ入れること。
 - 事件・事故・暗い話題は必ず emotion を "serious" にすること。
+- sports_index は scene: "sports" のセリフにのみ 0 始まりで設定し、他の scene には付けないこと。
 - scene: "sns_trend" のセリフは1〜2個にまとめ、speaker は必ず "caster" にすること。
 - text は画面テロップ用の自然な表記（漢字・英字・記号可）、reading は音声合成（TTS）専用の表記にすること。
 - reading 作成ルール（全文をひらがなにするとイントネーションが崩れるため、誤読されやすい部分だけ開くこと）：
-  1. 固有名詞・人名・地名・文化用語で誤読されやすい漢字はひらがな・カタカナにする（例：上方演芸→かみがたえんげい、高松市→たかまつし）。
-  2. 読みが複数ある同形異音語は文脈に合わせてひらがなにする（例：今日→きょう、行う→おこなう、市場→しじょう、人気→にんき、1日→ついたち/いちにち、日本→にほん、〜中→ちゅう/じゅう、風→かぜ/ふう）。
-  3. 英略語・数値と単位は読み仮名にし、ハッシュタグ「#」等の記号は除く（例：AI→エーアイ、SNS→エスエヌエス、14℃→じゅうよんど、20%→にじゅっぱーせんと）。
+  1. 固有名詞・人名・地名・選手名・文化用語で誤読されやすい漢字はひらがな・カタカナにする（例：上方演芸→かみがたえんげい、高松市→たかまつし）。
+  2. 読みが複数ある同形異音語は文脈に合わせてひらがなにする（例：今日→きょう、行う→おこなう、市場→しじょう、人気→にんき、1日→ついたち/いちにち、日本→にほん、〜中→ちゅう/じゅう、風→かぜ/ふう、勝敗・得点など）。
+  3. 英略語・スポーツ略称・数値と単位は読み仮名にし、ハッシュタグ「#」等の記号は除く（例：AI→エーアイ、SNS→エスエヌエス、W杯→ワールドカップ、NBA→エヌビーエー、MLB→エムエルビー、Jリーグ→ジェイリーグ、14℃→じゅうよんど、20%→にじゅっぱーせんと）。
   4. 息継ぎ・文節の切れ目に自然な読点「、」を入れること。
 
-ニュース:
+総合ニュース:
 {headlines}
+
+スポーツニュース候補（NHKスポーツ）:
+{sports_block}
 
 今日の天気:
 天気={weather_info['text']}, 最高気温={weather_info['max']}℃, 最低気温={weather_info['min']}℃, 降水確率={weather_info['rain']}%
@@ -459,7 +577,81 @@ def generate_script_realtime(client, prompt):
     return json.loads(res.text)
 
 
-def generate_script(client, prompt, mode, timeout_sec, poll_sec):
+def normalize_script_data(data, has_sports_source=True):
+    data = data if isinstance(data, dict) else {}
+    raw_sports = data.get("sports") if has_sports_source else []
+    sports_articles = []
+    if isinstance(raw_sports, list):
+        for item in raw_sports:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()
+            if not title:
+                continue
+            summary = str(item.get("summary") or "").strip()
+            category = str(item.get("category") or "").strip() or "スポーツ"
+            presenter = str(item.get("presenter") or "").strip()
+            if presenter not in ("caster", "commentator"):
+                presenter = "commentator" if len(sports_articles) == 2 else "caster"
+            sports_articles.append({
+                "category": category,
+                "title": title,
+                "summary": summary,
+                "presenter": presenter,
+                "source": "NHK スポーツ",
+            })
+            if len(sports_articles) >= 3:
+                break
+
+    commentator_indices = [
+        i for i, art in enumerate(sports_articles) if art["presenter"] == "commentator"
+    ]
+    default_commentator_idx = (
+        commentator_indices[0]
+        if commentator_indices
+        else (len(sports_articles) - 1 if sports_articles else 0)
+    )
+
+    last_sports_idx = 0
+    normalized_lines = []
+    for raw_line in data.get("lines") or []:
+        if not isinstance(raw_line, dict):
+            continue
+        item = dict(raw_line)
+        scene = item.get("scene")
+        if scene == "sports":
+            if not sports_articles:
+                continue
+            if item.get("speaker") not in ("caster", "commentator"):
+                item["speaker"] = "caster"
+            raw_idx = item.get("sports_index")
+            if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and 0 <= raw_idx < len(sports_articles):
+                resolved_idx = raw_idx
+            elif item["speaker"] == "commentator":
+                resolved_idx = default_commentator_idx
+            else:
+                resolved_idx = min(max(0, last_sports_idx), len(sports_articles) - 1)
+            item["sports_index"] = resolved_idx
+            last_sports_idx = resolved_idx
+        else:
+            item.pop("sports_index", None)
+            if scene == "sns_trend":
+                item["speaker"] = "caster"
+        normalized_lines.append(item)
+
+    raw_sns = data.get("sns_trend")
+    if isinstance(raw_sns, dict):
+        sns_trend = {
+            "keyword": str(raw_sns.get("keyword") or ""),
+            "summary": str(raw_sns.get("summary") or ""),
+        }
+    else:
+        sns_trend = {"keyword": "", "summary": ""}
+
+    return sns_trend, normalized_lines, sports_articles
+
+
+def generate_script(client, prompt, mode, timeout_sec, poll_sec, has_sports_source=True):
     if mode == "batch":
         try:
             ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -483,12 +675,7 @@ def generate_script(client, prompt, mode, timeout_sec, poll_sec):
     else:
         data = generate_script_realtime(client, prompt)
 
-    lines = data.get("lines", [])
-    for item in lines:
-        if item.get("scene") == "sns_trend":
-            item["speaker"] = "caster"
-    sns_trend = data.get("sns_trend") or {"keyword": "", "summary": ""}
-    return sns_trend, lines
+    return normalize_script_data(data, has_sports_source=has_sports_source)
 
 
 def _write_audio_bytes(audio_bytes, out_path):
@@ -905,6 +1092,7 @@ def main():
     )
     weather_info = fetch_weather(day_offset=schedule_info["day_offset"])
     headline_list = fetch_nhk_headlines(limit=3)
+    sports_news = fetch_nhk_sports_news(limit=8, exclude_titles=headline_list)
     trends = fetch_sns_trends(limit=8)
 
     from google import genai
@@ -920,8 +1108,16 @@ def main():
         trends,
         slot=schedule_info["slot"],
         target_date=schedule_info["target_date"],
+        sports_news=sports_news,
     )
-    sns_trend, lines = generate_script(client, prompt, args.mode, args.batch_timeout, args.batch_poll)
+    sns_trend, lines, sports_articles = generate_script(
+        client,
+        prompt,
+        args.mode,
+        args.batch_timeout,
+        args.batch_poll,
+        has_sports_source=bool(sports_news),
+    )
     make_audio(
         client,
         lines,
@@ -941,6 +1137,7 @@ def main():
         "slot": schedule_info["slot"],
         "weather": weather_info,
         "headlines": headline_list,
+        "sports": sports_articles,
         "holidays": get_jp_holidays_for_years(target_date.year, target_date.year + 1),
         "sns_trend": {
             "keyword": sns_trend.get("keyword", ""),
