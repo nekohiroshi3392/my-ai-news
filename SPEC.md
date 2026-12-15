@@ -24,12 +24,14 @@
 ### バックエンド（番組生成スクリプト）
 - **言語:** Python 3.12 (`generate.py`)
 - **依存ライブラリ (`requirements.txt`):** `feedparser`, `google-genai`, `jpholiday`
-- **ニュース取得:** NHKニュース RSS（`https://www.nhk.or.jp/rss/news/cat0.xml`）から最新3件
+- **ニュース取得:**
+  - 総合ニュース: NHKニュース RSS（`https://www.nhk.or.jp/rss/news/cat0.xml`）から最新3件
+  - スポーツニュース: NHKスポーツ RSS（`https://www.nhk.or.jp/rss/news/cat7.xml`）から候補8件（見出し＋リード本文、総合との重複除外）
 - **天気取得:** Open-Meteo API（高松市: 緯度 `34.3401`, 経度 `134.0434` / APIキー不要）
 - **SNSトレンド取得:** Google Trends 日本版 RSS（`https://trends.google.co.jp/trending/rss?geo=JP` / APIキー不要）
 - **台本生成:** Gemini API（`SCRIPT_MODEL` 環境変数で指定可能、デフォルト `gemini-flash-latest` / `response_schema` による構造化JSON出力）
-  - **番組構成:** `studio`（時間帯別挨拶） → NHKニュース3件＋討論（`discussion`） → `weather_map`（天気＋天気または記念日の短いトリビア） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
-  - **誤読対策:** 画面字幕用の `text` と音声合成専用の `reading` を分離出力し、さらに `PRONUNCIATION_DICT` / `normalize_reading()` で固有名詞・略語・記号を正規化
+  - **番組構成:** `studio`（時間帯別挨拶） → NHK総合ニュース3件＋討論（`discussion`） → `sports`（スポーツ記事：キャスター単独2件＋コメンテーター注目1件） → `weather_map`（天気＋天気または記念日の短いトリビア） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
+  - **誤読対策:** 画面字幕用の `text` と音声合成専用の `reading` を分離出力し、さらに `PRONUNCIATION_DICT` / `normalize_reading()` で固有名詞・略語・スポーツ略称（W杯・NBA・MLB等）・記号を正規化
 - **音声生成:**
   - **デフォルト:** Gemini 3.8 Flash-Lite TTS（`TTS_MODEL` 環境変数で指定可能、デフォルト `gemini-3.8-flash-lite-tts`）
   - **Irodori-TTS（オプション・クラウドGPU）:** `TTS_PROVIDER=irodori` 指定時、Modal Serverless GPU（[irodori_modal_app.py](irodori_modal_app.py) / `Aratako/Irodori-TTS-v5-Small`）の `POST /synthesize-batch` を1回呼び出して全セリフを一括合成。API障害・タイムアウト時は `IRODORI_FALLBACK_GEMINI=true` により既存の Gemini TTS へ自動フォールバック（セットアップ手順は [IRODORI_SETUP.md](IRODORI_SETUP.md)）。
@@ -75,15 +77,16 @@ my-ai-news/
 │   ├── js/
 │   │   ├── app.js            # 番組制御・ポーリング・時報・デモUI
 │   │   ├── time-signal.js    # 時報スケジュール・祝日判定・ニュース重複スキップ
-│   │   ├── stage.js          # シーン切替・時計・天気・SNSトレンド・テロップ
+│   │   ├── sports.js         # スポーツ記事正規化・切替インデックス・ティッカー整形
+│   │   ├── stage.js          # シーン切替・時計・天気・スポーツ・SNSトレンド・テロップ
 │   │   ├── character.js      # 差分解決・まばたき・SVG仮アバター
 │   │   └── lip-sync.js       # Web Audio API 音声連動口パク・時報チャイム
 │   ├── img/                  # キャラクター立ち絵（透過WebP / 透過PNG）
 │   │   └── {speaker}_{emotion}[_talk|_blink|_blink_talk].(webp|png)
 │   └── data/                 # 自動生成される番組データ（.gitignore対象）
-│       ├── script.json       # id, weather, headlines, holidays, sns_trend, lines
+│       ├── script.json       # id, weather, headlines, sports, holidays, sns_trend, lines
 │       └── 00.wav, 01.wav, ...
-├── tests/                    # 自動テスト（test_time_signal.mjs / test_time_signals.py / test_irodori_tts.py）
+├── tests/                    # 自動テスト（test_time_signal.mjs / test_sports.mjs / test_time_signals.py / test_irodori_tts.py / test_sports_news.py）
 ├── notebooks/
 │   └── irodori_colab.ipynb   # Google Colab (T4 GPU) での Irodori-TTS 試聴・時報生成ノートブック
 ├── ASSETS_GUIDE.md           # キャラクター素材作成ガイド
