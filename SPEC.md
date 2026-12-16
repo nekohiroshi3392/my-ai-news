@@ -31,7 +31,7 @@
 - **天気取得:** Open-Meteo API（高松市: 緯度 `34.3401`, 経度 `134.0434` / APIキー不要）
 - **SNSトレンド取得:** Google Trends 日本版 RSS（`https://trends.google.co.jp/trending/rss?geo=JP` / APIキー不要）
 - **台本生成:** Gemini API（`SCRIPT_MODEL` 環境変数で指定可能、デフォルト `gemini-flash-latest` / `response_schema` による構造化JSON出力）
-  - **番組構成:** `studio`（時間帯別挨拶） → NHK総合ニュース3件＋討論（`discussion`） → `economy`（AI・ロボット・ガジェット等の経済・テック3本＋討論） → `sports`（スポーツ記事：キャスター単独2件＋コメンテーター注目1件） → `weather_map`（天気＋天気または記念日の短いトリビア） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
+  - **番組構成:** `studio`（時間帯別挨拶） → NHK総合ニュース3件＋討論（`discussion`） → `economy`（AI・ロボット・ガジェット等の経済・テック3本＋討論） → `sports`（スポーツ記事：キャスター単独2件＋コメンテーター注目1件） → `weather_map`（天気＋朝8時/土日祝12時は天気または記念日の短いトリビア、深夜0時は1日の天気振り返り＆ほっこりコメント） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
   - **誤読対策:** 画面字幕用の `text` と音声合成専用の `reading` を分離出力し、さらに `PRONUNCIATION_DICT` / `normalize_reading()` で固有名詞・略語・テック略称（DX/EV/PC/GPU/LLM/IoT/5G等）・スポーツ略称（W杯・NBA・MLB等）・記号を正規化
 - **音声生成:**
   - **デフォルト:** Gemini 3.8 Flash-Lite TTS（`TTS_MODEL` 環境変数で指定可能、デフォルト `gemini-3.8-flash-lite-tts`）
@@ -88,7 +88,7 @@ my-ai-news/
 │   └── data/                 # 自動生成される番組データ（.gitignore対象）
 │       ├── script.json       # id, weather, headlines, economy, sports, holidays, sns_trend, lines
 │       └── 00.wav, 01.wav, ...
-├── tests/                    # 自動テスト（test_time_signal.mjs / test_sports.mjs / test_economy.mjs / test_time_signals.py / test_irodori_tts.py / test_sports_news.py / test_economy_news.py）
+├── tests/                    # 自動テスト（test_time_signal.mjs / test_sports.mjs / test_economy.mjs / test_time_signals.py / test_irodori_tts.py / test_sports_news.py / test_economy_news.py / test_weather_prompt.py）
 ├── notebooks/
 │   └── irodori_colab.ipynb   # Google Colab (T4 GPU) での Irodori-TTS 試聴・時報生成ノートブック
 ├── ASSETS_GUIDE.md           # キャラクター素材作成ガイド
