@@ -59,6 +59,11 @@
   - **スケジュール:** 平日 20:00〜01:00（21:00・00:00 除く → `20, 22, 23, 1` 時）、土日祝 09:00〜01:00（12:00・21:00・00:00 除く → `9〜11, 13〜20, 22, 23, 1` 時）
   - **ニュース優先スキップ:** ニュース枠（毎日 21:00・0:00・平日 8:00・土日祝 12:00）、番組再生中、および未再生ニュースの予約時刻（`scheduled_at`）前後5分以内は自動スキップ
   - **演出:** Web Audio API による2音チャイム後に12時間制アナウンス（「午前9時をお知らせします。」等）を再生し、キャスターの口パク連動・時計パネル強調表示を実施
+- **画面スリープ（自動消灯・省電力待機）機能（`screen-sleep.js`）:**
+  - **デフォルトスケジュール:** 就寝（毎日 `02:00〜07:00`）、平日留守（土日・日本の祝日除く平日 `09:00〜18:00`）。`manifest.json` / `script.json` の `holidays` と連動して土日祝の留守消灯を自動スキップ
+  - **表示モード & 省電力:** 設定パネル（`⚙`）で「真っ黒」/「極暗時計（焼き付き防止微小シフト付き）」を切替可能。スリープ中は全画面 `#000000` オーバーレイ表示に加え、CSSアニメーション・まばたき・原稿探しアニメ・毎秒時計更新を停止して省電力化（番組・時報・予約ニュース2分前には自動復帰）
+  - **操作:** 画面タップで10分一時点灯、`🌙` ボタンで即時手動消灯、設定パネルで「今日は在宅（当日のみ留守消灯スキップ）」・時間帯変更（`localStorage` 保存）に対応
+  - **Fully Kiosk Browser JS 連携:** `window.fully.setScreenBrightness` が利用可能な環境（JavaScript Interface 有効時）では、Web側の消灯と連動してバックライト輝度を `0` に下げ、復帰時に元の輝度へ自動復元（無料版やPCブラウザでもそのままWeb黒画面スリープとして動作）
 
 ---
 
@@ -75,9 +80,10 @@ my-ai-news/
 │   ├── audio/
 │   │   └── time/             # 事前生成された時報WAV（01.wav〜23.wav）と manifest.json
 │   ├── css/
-│   │   └── style.css         # シーン背景・UI・キャラクターモーション
+│   │   └── style.css         # シーン背景・UI・キャラクターモーション・スリープ画面
 │   ├── js/
-│   │   ├── app.js            # 番組制御・ポーリング・時報・デモUI
+│   │   ├── app.js            # 番組制御・ポーリング・時報・スリープ統合・デモUI
+│   │   ├── screen-sleep.js   # 就寝・留守自動消灯スケジュール・省電力制御・Fully輝度連携
 │   │   ├── time-signal.js    # 時報スケジュール・祝日判定・ニュース重複スキップ
 │   │   ├── economy.js        # 経済・テック記事正規化・切替インデックス
 │   │   ├── sports.js         # スポーツ記事正規化・切替インデックス・ティッカー整形
@@ -89,7 +95,7 @@ my-ai-news/
 │   └── data/                 # 自動生成される番組データ（.gitignore対象）
 │       ├── script.json       # id, weather, headlines, economy, sports, holidays, sns_trend, lines
 │       └── 00.wav, 01.wav, ...
-├── tests/                    # 自動テスト（test_time_signal.mjs / test_sports.mjs / test_economy.mjs / test_time_signals.py / test_irodori_tts.py / test_sports_news.py / test_economy_news.py / test_weather_prompt.py）
+├── tests/                    # 自動テスト（test_screen_sleep.mjs / test_time_signal.mjs / test_sports.mjs / test_economy.mjs / test_time_signals.py / test_irodori_tts.py / test_sports_news.py / test_economy_news.py / test_weather_prompt.py）
 ├── notebooks/
 │   └── irodori_colab.ipynb   # Google Colab (T4 GPU) での Irodori-TTS 試聴・時報生成ノートブック
 ├── ASSETS_GUIDE.md           # キャラクター素材作成ガイド

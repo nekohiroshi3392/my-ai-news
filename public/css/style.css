@@ -130,28 +130,30 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: clamp(8px, 1.5vh, 16px) clamp(14px, 2.2vw, 28px);
-  gap: 12px;
+  padding: clamp(8px, 1.5vh, 14px) clamp(12px, 1.8vw, 24px);
+  gap: 8px;
 }
 
 .brand-group {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
 
 .brand-badge {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 14px;
+  padding: 6px 12px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.88);
   border: 1px solid var(--surface-border);
-  font-size: clamp(12px, 1.5vw, 15px);
+  font-size: clamp(12px, 1.4vw, 15px);
   font-weight: 700;
   letter-spacing: 0.04em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .on-air-dot {
@@ -173,13 +175,15 @@ html, body {
 }
 
 .clock-pill, .corner-pill {
-  padding: 6px 12px;
+  padding: 6px 10px;
   border-radius: 8px;
   background: rgba(15, 23, 42, 0.82);
   border: 1px solid var(--surface-border);
-  font-size: clamp(12px, 1.4vw, 14px);
+  font-size: clamp(11px, 1.3vw, 14px);
   font-variant-numeric: tabular-nums;
   color: var(--text-sub);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .corner-pill {
@@ -201,7 +205,8 @@ html, body {
 .top-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .btn-primary, .btn-accent, .btn-secondary, .btn-icon, .btn-icon-sm {
@@ -218,10 +223,12 @@ html, body {
 }
 
 .btn-primary {
-  padding: 8px 16px;
-  font-size: clamp(13px, 1.4vw, 15px);
+  padding: 7px 13px;
+  font-size: clamp(12px, 1.35vw, 15px);
   background: linear-gradient(135deg, #2563eb, #1d4ed8);
   border: 1px solid rgba(147, 197, 253, 0.4);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-accent {
@@ -243,6 +250,7 @@ html, body {
   font-size: 16px;
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid var(--surface-border);
+  flex-shrink: 0;
 }
 
 .btn-icon-sm {
@@ -1093,7 +1101,10 @@ html, body {
   top: 62px;
   right: 16px;
   z-index: 35;
-  width: 270px;
+  width: 300px;
+  max-height: calc(100vh - 80px);
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 14px;
   border-radius: 12px;
   background: rgba(15, 23, 42, 0.96);
@@ -1143,6 +1154,10 @@ html, body {
   width: 100%;
 }
 
+.flex-1 {
+  flex: 1;
+}
+
 .drawer-row {
   display: flex;
   gap: 6px;
@@ -1158,4 +1173,171 @@ html, body {
   background: rgba(30, 41, 59, 0.9);
   color: #f8fafc;
   font-size: 12px;
+}
+
+/* ===== Screen Sleep Controls & Overlay ===== */
+.sleep-status-pill {
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sleep-settings-section {
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  gap: 8px;
+}
+
+.drawer-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.sleep-status-text {
+  font-size: 11px;
+  color: #7dd3fc;
+  font-weight: 600;
+  text-align: right;
+}
+
+.drawer-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.drawer-toggle input[type="checkbox"],
+.sleep-window-label input[type="checkbox"] {
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+.drawer-inline-label {
+  font-size: 12px;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+.sleep-window-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.sleep-window-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-main);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sleep-time-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding-left: 20px;
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.sleep-time-pair input[type="time"] {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--surface-border);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  font-size: 12px;
+  font-family: inherit;
+  color-scheme: dark;
+}
+
+.drawer-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+.sleep-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sleep-overlay.mode-black .sleep-clock-content {
+  display: none;
+}
+
+.sleep-overlay.mode-dim-clock .sleep-clock-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  pointer-events: none;
+  transition: transform 1.2s ease;
+}
+
+.sleep-clock-time {
+  font-size: clamp(54px, 10vw, 96px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: rgba(148, 163, 184, 0.22);
+}
+
+.sleep-clock-date {
+  margin-top: 10px;
+  font-size: clamp(14px, 2vw, 18px);
+  color: rgba(148, 163, 184, 0.18);
+}
+
+.sleep-clock-meta {
+  margin-top: 8px;
+  font-size: clamp(12px, 1.5vw, 14px);
+  color: rgba(148, 163, 184, 0.16);
+}
+
+/* ===== Screen Sleep Power-Saving State ===== */
+#app.is-screen-sleeping,
+#app.is-screen-sleeping *,
+#app.is-screen-sleeping *::before,
+#app.is-screen-sleeping *::after {
+  animation-play-state: paused !important;
+}
+
+#app.is-screen-sleeping #bg-layer,
+#app.is-screen-sleeping #studio-canvas,
+#app.is-screen-sleeping #top-bar,
+#app.is-screen-sleeping #stage,
+#app.is-screen-sleeping #broadcast-footer,
+#app.is-screen-sleeping #autoplay-banner,
+#app.is-screen-sleeping #demo-drawer {
+  visibility: hidden;
+  pointer-events: none;
 }

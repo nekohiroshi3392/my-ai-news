@@ -42,7 +42,9 @@
 
       <div class="top-actions">
         <span id="corner-badge" class="corner-pill">待機中</span>
+        <span id="sleep-status-pill" class="sleep-status-pill hidden"></span>
         <button id="playBtn" type="button" class="btn-primary">▶ ニュースを再生</button>
+        <button id="sleepNowBtn" type="button" class="btn-icon" title="画面スリープ（今すぐ消灯）" aria-label="画面スリープ（今すぐ消灯）">🌙</button>
         <button id="demoToggleBtn" type="button" class="btn-icon" title="プレビュー・デモパネル" aria-label="プレビュー・デモパネル">⚙</button>
       </div>
     </header>
@@ -174,10 +176,58 @@
     </div>
 
     <!-- Preview / Demo Drawer -->
-    <aside id="demo-drawer" class="demo-drawer hidden" aria-label="プレビュー・テストパネル">
+    <aside id="demo-drawer" class="demo-drawer hidden" aria-label="設定・プレビュー・テストパネル">
       <div class="drawer-header">
-        <strong>ビジュアル＆モーション確認</strong>
+        <strong>設定＆プレビュー確認</strong>
         <button id="closeDemoBtn" type="button" class="btn-icon-sm" aria-label="閉じる">✕</button>
+      </div>
+      <div class="drawer-section sleep-settings-section">
+        <div class="drawer-label-row">
+          <span class="drawer-label">画面スリープ（消灯）</span>
+          <span id="sleepStatusText" class="sleep-status-text">判定中...</span>
+        </div>
+        <label class="drawer-toggle">
+          <input type="checkbox" id="sleepEnabledToggle" checked />
+          <span>自動スリープを有効にする</span>
+        </label>
+        <label class="drawer-toggle">
+          <input type="checkbox" id="sleepSkipAwayToggle" />
+          <span>今日は在宅（本日の留守消灯スキップ）</span>
+        </label>
+        <div class="drawer-row">
+          <label for="sleepDisplayMode" class="drawer-inline-label">消灯中の表示</label>
+          <select id="sleepDisplayMode" class="drawer-select">
+            <option value="black">真っ黒</option>
+            <option value="dim_clock">極暗時計</option>
+          </select>
+        </div>
+        <div class="sleep-window-row">
+          <label class="sleep-window-label">
+            <input type="checkbox" id="sleepNightEnabled" checked />
+            <span>就寝(毎日)</span>
+          </label>
+          <div class="sleep-time-pair">
+            <input type="time" id="sleepNightStart" value="02:00" aria-label="就寝消灯の開始時刻" />
+            <span>〜</span>
+            <input type="time" id="sleepNightEnd" value="07:00" aria-label="就寝消灯の終了時刻" />
+          </div>
+        </div>
+        <div class="sleep-window-row">
+          <label class="sleep-window-label">
+            <input type="checkbox" id="sleepAwayEnabled" checked />
+            <span>平日留守</span>
+          </label>
+          <div class="sleep-time-pair">
+            <input type="time" id="sleepAwayStart" value="09:00" aria-label="平日留守消灯の開始時刻" />
+            <span>〜</span>
+            <input type="time" id="sleepAwayEnd" value="18:00" aria-label="平日留守消灯の終了時刻" />
+          </div>
+        </div>
+        <p class="drawer-hint">※ 土日・日本の祝日は就寝時間のみ消灯します（タップで10分一時復帰）</p>
+        <div class="drawer-row">
+          <button type="button" id="sleepTestBtn" class="btn-secondary flex-1">🌙 今すぐ消灯</button>
+          <button type="button" id="sleepResetBtn" class="btn-secondary">初期値に戻す</button>
+        </div>
       </div>
       <div class="drawer-section">
         <button id="demoPlayBtn" type="button" class="btn-accent full-width">▶ 全7シーン デモ番組を再生</button>
@@ -230,6 +280,21 @@
         </div>
       </div>
     </aside>
+
+    <!-- Screen Sleep Overlay -->
+    <div
+      id="sleep-overlay"
+      class="sleep-overlay hidden mode-black"
+      role="button"
+      tabindex="0"
+      aria-label="スリープ中。画面をタップすると10分間点灯します"
+    >
+      <div id="sleep-clock-content" class="sleep-clock-content">
+        <div id="sleep-clock-time" class="sleep-clock-time">--:--</div>
+        <div id="sleep-clock-date" class="sleep-clock-date">----/--/-- (---)</div>
+        <div id="sleep-clock-meta" class="sleep-clock-meta"></div>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="js/app.js"></script>
