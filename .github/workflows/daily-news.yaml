@@ -20,6 +20,7 @@ on:
           - auto
           - morning
           - noon
+          - night
           - midnight
       scheduled:
         description: 'Scheduled broadcast mode (true: holiday check & scheduled_at wait, false: play immediately)'
@@ -45,6 +46,7 @@ on:
   #   - cron: '45 14 * * *' # UTC 14:45 = 毎日 23:45 JST → 0:00 JST 放送
   #   - cron: '45 22 * * *' # UTC 22:45 = 毎日 07:45 JST → 平日のみ 8:00 JST 放送（土日祝はスキップ）
   #   - cron: '45 2 * * *'  # UTC 02:45 = 毎日 11:45 JST → 土日祝のみ 12:00 JST 放送（平日はスキップ）
+  #   - cron: '45 11 * * *' # UTC 11:45 = 毎日 20:45 JST → 21:00 JST 放送
 
 permissions:
   contents: read

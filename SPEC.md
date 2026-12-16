@@ -17,8 +17,8 @@
   - `workflow_dispatch` で実行モード（`realtime` / `batch`）、放送枠（`slot`）、定刻予約モード（`scheduled`: `'false'` / `'true'`）を選択可能
   - GitHub Actions 標準 `schedule`（cron）の遅延・欠落を回避するため、外部スケジューラ（`cron-job.org`）から `workflow_dispatch`（`scheduled: "true"`）で放送15分前に定刻起動する（設定手順は `SCHEDULER_SETUP.md`）
 - **実行スケジュール:**
-  - **平日:** 08:00 JST（07:45 JST生成）・00:00 JST（23:45 JST生成）
-  - **土日祝（`jpholiday` で日本の祝日・振替休日判定）:** 12:00 JST（11:45 JST生成）・00:00 JST（23:45 JST生成）
+  - **平日:** 08:00 JST（07:45 JST生成）・21:00 JST（20:45 JST生成）・00:00 JST（23:45 JST生成）
+  - **土日祝（`jpholiday` で日本の祝日・振替休日判定）:** 12:00 JST（11:45 JST生成）・21:00 JST（20:45 JST生成）・00:00 JST（23:45 JST生成）
   - 手動実行（`workflow_dispatch` で `scheduled: "false"`）では `scheduled_at` なしで即時再生
 
 ### バックエンド（番組生成スクリプト）
@@ -29,9 +29,10 @@
   - 経済・テックニュース: テック専門4RSS（ITmedia AI+ / CNET Japan / PC Watch / GIZMODO JP）から均等に候補取得（見出し＋リード本文、総合との重複・PR除外）
   - スポーツニュース: NHKスポーツ RSS（`https://www.nhk.or.jp/rss/news/cat7.xml`）から候補8件（見出し＋リード本文、総合との重複除外）
 - **天気取得:** Open-Meteo API（高松市: 緯度 `34.3401`, 経度 `134.0434` / APIキー不要）
+- **去年同日の出来事取得（夜21時枠向け）:** Wikipedia API（`Portal:最近の出来事` / 年別ページ）＋ GoogleニュースRSS補完（APIキー不要）
 - **SNSトレンド取得:** Google Trends 日本版 RSS（`https://trends.google.co.jp/trending/rss?geo=JP` / APIキー不要）
 - **台本生成:** Gemini API（`SCRIPT_MODEL` 環境変数で指定可能、デフォルト `gemini-flash-latest` / `response_schema` による構造化JSON出力）
-  - **番組構成:** `studio`（時間帯別挨拶） → NHK総合ニュース3件＋討論（`discussion`） → `economy`（AI・ロボット・ガジェット等の経済・テック3本＋討論） → `sports`（スポーツ記事：キャスター単独2件＋コメンテーター注目1件） → `weather_map`（天気＋朝8時/土日祝12時は天気または記念日の短いトリビア、深夜0時は1日の天気振り返り＆ほっこりコメント） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
+  - **番組構成:** `studio`（時間帯別挨拶） → NHK総合ニュース3件＋討論（`discussion`） → `economy`（AI・ロボット・ガジェット等の経済・テック3本＋討論） → `sports`（スポーツ記事：キャスター単独2件＋コメンテーター注目1件） → `weather_map`（朝8時/土日祝12時は今日の天気＆天気または記念日の短いトリビア、夜21時は明日の天気＆去年の同じ日付の出来事プレイバックコメント、深夜0時は1日の天気振り返り＆ほっこりコメント） → `sns_trend`（キャスター単独でSNSトレンド紹介＆感想で締め）
   - **誤読対策:** 画面字幕用の `text` と音声合成専用の `reading` を分離出力し、さらに `PRONUNCIATION_DICT` / `normalize_reading()` で固有名詞・略語・テック略称（DX/EV/PC/GPU/LLM/IoT/5G等）・スポーツ略称（W杯・NBA・MLB等）・記号を正規化
 - **音声生成:**
   - **デフォルト:** Gemini 3.8 Flash-Lite TTS（`TTS_MODEL` 環境変数で指定可能、デフォルト `gemini-3.8-flash-lite-tts`）
@@ -54,9 +55,9 @@
   - `localStorage` の `lastNewsId` と `data.id` を比較し、未再生なら番組を再生
   - ブラウザの自動再生ブロック（`NotAllowedError`）時は再生済みにせず、手動再生ボタン（`▶ ニュースを再生`）を案内
 - **時報機能（毎時00分アナウンス）:**
-  - 事前1回バッチ生成（`generate_time_signals.py` / `.github/workflows/generate-time-signals.yaml`）により、対象15時間分のキャスター音声WAVと `manifest.json` を `public/audio/time/` に静的配置
-  - **スケジュール:** 平日 20:00〜01:00（00:00 除く → `20〜23, 1` 時）、土日祝 09:00〜01:00（12:00・00:00 除く → `9〜11, 13〜23, 1` 時）
-  - **ニュース優先スキップ:** ニュース枠（毎日 0:00・平日 8:00・土日祝 12:00）、番組再生中、および未再生ニュースの予約時刻（`scheduled_at`）前後5分以内は自動スキップ
+  - 事前1回バッチ生成（`generate_time_signals.py` / `.github/workflows/generate-time-signals.yaml`）により、対象14時間分のキャスター音声WAVと `manifest.json` を `public/audio/time/` に静的配置
+  - **スケジュール:** 平日 20:00〜01:00（21:00・00:00 除く → `20, 22, 23, 1` 時）、土日祝 09:00〜01:00（12:00・21:00・00:00 除く → `9〜11, 13〜20, 22, 23, 1` 時）
+  - **ニュース優先スキップ:** ニュース枠（毎日 21:00・0:00・平日 8:00・土日祝 12:00）、番組再生中、および未再生ニュースの予約時刻（`scheduled_at`）前後5分以内は自動スキップ
   - **演出:** Web Audio API による2音チャイム後に12時間制アナウンス（「午前9時をお知らせします。」等）を再生し、キャスターの口パク連動・時計パネル強調表示を実施
 
 ---
@@ -95,7 +96,7 @@ my-ai-news/
 ├── IRODORI_SETUP.md          # Irodori-TTS クラウドGPU (Modal + Colab) セットアップ手順
 ├── SCHEDULER_SETUP.md        # 外部スケジューラ（cron-job.org）設定手順
 ├── generate.py               # ニュース・天気・トレンド取得、台本・音声生成スクリプト
-├── generate_time_signals.py  # 時報音声（15時間分）の一括バッチ生成スクリプト
+├── generate_time_signals.py  # 時報音声（14時間分）の一括バッチ生成スクリプト
 ├── irodori_modal_app.py      # Modal Serverless GPU (Irodori-TTS v5-Small) Web API アプリ
 ├── requirements.txt          # Python依存パッケージ
 ├── .gitignore                # .env, __pycache__/, public/data/, voices/ を除外

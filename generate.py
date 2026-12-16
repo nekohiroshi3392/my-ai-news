@@ -1,15 +1,18 @@
 import argparse
 import base64
+import email.utils
 import html
 import json
 import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from html.parser import HTMLParser
 
 try:
     import jpholiday
@@ -37,6 +40,9 @@ ECONOMY_RSS_FEEDS = [
 ]
 GOOGLE_TRENDS_RSS_URL = "https://trends.google.co.jp/trending/rss?geo=JP"
 HT_NS = "https://trends.google.com/trending/rss"
+WIKIPEDIA_API_URL = "https://ja.wikipedia.org/w/api.php"
+WIKIPEDIA_USER_AGENT = "my-ai-news/1.0 (https://github.com/nekohiroshi3392/my-ai-news)"
+GOOGLE_NEWS_SEARCH_RSS_URL = "https://news.google.com/rss/search"
 
 def _parse_bool(value):
     if isinstance(value, bool):
@@ -259,15 +265,18 @@ def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot
             "45 14 * * *": "midnight",
             "45 22 * * *": "morning",
             "45 2 * * *": "noon",
+            "45 11 * * *": "night",
         }
         if event_name == "schedule" and cron in cron_slots:
             slot = cron_slots[cron]
-        elif forced_slot in ("morning", "noon", "midnight"):
+        elif forced_slot in ("morning", "noon", "night", "midnight"):
             slot = forced_slot
         elif 5 <= now_jst.hour < 10:
             slot = "morning"
         elif 10 <= now_jst.hour < 16:
             slot = "noon"
+        elif 16 <= now_jst.hour < 22:
+            slot = "night"
         else:
             slot = "midnight"
 
@@ -294,6 +303,17 @@ def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot
                 "scheduled_at": scheduled_dt.isoformat(),
                 "day_offset": 0,
             }
+        if slot == "night":
+            # 20:45 JST run -> 21:00 JST daily broadcast (runs every day)
+            target_date = now_jst.date()
+            scheduled_dt = datetime(target_date.year, target_date.month, target_date.day, 21, 0, 0, tzinfo=JST)
+            return {
+                "should_run": True,
+                "slot": "night",
+                "target_date": target_date,
+                "scheduled_at": scheduled_dt.isoformat(),
+                "day_offset": 0,
+            }
         # slot == "noon": 11:45 JST run -> 12:00 JST weekend/holiday-only broadcast (skip non-holiday weekdays)
         target_date = now_jst.date()
         should_run = is_weekend_or_holiday(target_date)
@@ -308,12 +328,14 @@ def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot
 
     # Manual dispatch (scheduled=false) or local CLI run -> play immediately
     target_date = now_jst.date()
-    if forced_slot in ("morning", "noon", "midnight"):
+    if forced_slot in ("morning", "noon", "night", "midnight"):
         slot = forced_slot
     elif 5 <= now_jst.hour < 11:
         slot = "morning"
     elif 11 <= now_jst.hour < 17:
         slot = "noon"
+    elif 17 <= now_jst.hour < 22:
+        slot = "night"
     else:
         slot = "midnight"
 
@@ -324,6 +346,15 @@ def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot
         "scheduled_at": None,
         "day_offset": 0,
     }
+
+
+def resolve_weather_target(schedule_info):
+    """放送枠に応じた天気予報の対象日とday_offsetを返す（night枠は翌日予報）"""
+    target_date = schedule_info["target_date"]
+    day_offset = schedule_info.get("day_offset", 0)
+    if schedule_info.get("slot") == "night":
+        return target_date + timedelta(days=1), day_offset + 1
+    return target_date, day_offset
 
 
 def _extract_weather_entry(w_data, idx, default_rain=0):
@@ -544,6 +575,438 @@ def fetch_sns_trends(limit=8):
         return []
 
 
+def get_last_year_date(target_date):
+    """去年の同じ日付を返す（うるう年2月29日の場合は前年2月28日へフォールバック）"""
+    try:
+        return date(target_date.year - 1, target_date.month, target_date.day), False
+    except ValueError:
+        return date(target_date.year - 1, 2, 28), True
+
+
+def _clean_playback_event_text(text):
+    cleaned = _clean_rss_text(text)
+    if not cleaned:
+        return ""
+    cleaned = re.sub(r"\[(?:\d+|注\s*\d+|要出典|リンク切れ|編\s*\d+)\]", "", cleaned)
+    cleaned = re.sub(r"（[^）]{1,12}語版）", "", cleaned)
+    cleaned = re.sub(r"（en:[^）]+）", "", cleaned)
+    cleaned = re.sub(r"(?:(?<=。)|(?<=\s))\s*[-－—–]\s*[^\s。]{1,14}\.?$", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if len(cleaned) > 180:
+        cleaned = cleaned[:179] + "…"
+    return cleaned
+
+
+def _fetch_wikipedia_parse_json(params, timeout=10):
+    query = urllib.parse.urlencode(params)
+    url = f"{WIKIPEDIA_API_URL}?{query}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": WIKIPEDIA_USER_AGENT,
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        data = json.loads(res.read().decode("utf-8"))
+    if not isinstance(data, dict) or "error" in data:
+        return None
+    return data.get("parse")
+
+
+class _PortalCurrentEventsHTMLParser(HTMLParser):
+    def __init__(self, year, month):
+        super().__init__(convert_charrefs=True)
+        self.day_heading_re = re.compile(
+            rf"^(?:{year}年)?\s*{month}月\s*(\d{{1,2}})日(?:\s*[（(][^）)]+[）)])?$"
+        )
+        self.skip_stack = []
+        self.in_heading = False
+        self.heading_parts = []
+        self.current_day = None
+        self.li_depth = 0
+        self.li_parts = []
+        self.events_by_day = {}
+
+    def _is_skipping(self):
+        return bool(self.skip_stack)
+
+    def handle_starttag(self, tag, attrs):
+        attr_map = dict(attrs)
+        cls = attr_map.get("class", "")
+        if tag in ("sup", "style", "script", "table") or (tag == "span" and "mw-editsection" in cls):
+            self.skip_stack.append(tag)
+            return
+        if self._is_skipping():
+            return
+
+        if tag in ("h2", "h3", "h4"):
+            self.in_heading = True
+            self.heading_parts = []
+        elif tag == "li" and self.current_day is not None:
+            self.li_depth += 1
+            if self.li_depth == 1:
+                self.li_parts = []
+            else:
+                self.li_parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if self.skip_stack:
+            if self.skip_stack[-1] == tag:
+                self.skip_stack.pop()
+            return
+
+        if tag in ("h2", "h3", "h4") and self.in_heading:
+            self.in_heading = False
+            heading_text = re.sub(r"\s+", " ", "".join(self.heading_parts)).strip()
+            m = self.day_heading_re.match(heading_text)
+            self.current_day = int(m.group(1)) if m else None
+        elif tag == "li" and self.li_depth > 0:
+            if self.li_depth == 1 and self.current_day is not None:
+                raw_text = "".join(self.li_parts)
+                cleaned = _clean_playback_event_text(raw_text)
+                if cleaned and not cleaned.startswith(("※", "掲載例")) and len(cleaned) >= 8:
+                    self.events_by_day.setdefault(self.current_day, []).append(cleaned)
+                self.li_parts = []
+            self.li_depth -= 1
+
+    def handle_data(self, data):
+        if self._is_skipping():
+            return
+        if self.in_heading:
+            self.heading_parts.append(data)
+        elif self.li_depth >= 1 and self.current_day is not None:
+            self.li_parts.append(data)
+
+
+def _extract_portal_current_events_from_html(html_text, year, month, day):
+    parser = _PortalCurrentEventsHTMLParser(year, month)
+    parser.feed(html_text or "")
+    parser.close()
+
+    exact_events = list(parser.events_by_day.get(day, []))
+    nearby_events = []
+    for d, items in parser.events_by_day.items():
+        if d == day or not (1 <= abs(d - day) <= 3):
+            continue
+        try:
+            ev_date = date(year, month, d)
+        except ValueError:
+            continue
+        for item in items:
+            nearby_events.append({"date": ev_date, "text": item})
+    return exact_events, nearby_events
+
+
+def _find_wikipedia_month_section_index(page_title, month):
+    parse_data = _fetch_wikipedia_parse_json({
+        "action": "parse",
+        "page": page_title,
+        "prop": "sections",
+        "format": "json",
+        "formatversion": "2",
+        "redirects": "1",
+    })
+    if not parse_data:
+        return None
+
+    sections = parse_data.get("sections") or []
+    events_parent_num = None
+    for sec in sections:
+        line = _clean_rss_text(sec.get("line", ""))
+        if "できごと" in line or "出来事" in line:
+            events_parent_num = str(sec.get("number") or "").strip()
+            break
+
+    target_label = f"{month}月"
+    fallback_idx = None
+    for sec in sections:
+        line = _clean_rss_text(sec.get("line", ""))
+        if line == target_label:
+            idx = str(sec.get("index") or "").strip()
+            if not idx:
+                continue
+            num = str(sec.get("number") or "").strip()
+            if events_parent_num and num.startswith(f"{events_parent_num}."):
+                return idx
+            if fallback_idx is None:
+                fallback_idx = idx
+    return fallback_idx
+
+
+class _YearMonthEventsHTMLParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.skip_stack = []
+        self.li_depth = 0
+        self.header_parts = []
+        self.sub_parts = []
+        self.sub_items = []
+        self.entries = []
+
+    def _is_skipping(self):
+        return bool(self.skip_stack)
+
+    def handle_starttag(self, tag, attrs):
+        attr_map = dict(attrs)
+        cls = attr_map.get("class", "")
+        if tag in ("sup", "style", "script", "dl", "table") or (tag == "span" and "mw-editsection" in cls):
+            self.skip_stack.append(tag)
+            return
+        if self._is_skipping():
+            return
+
+        if tag == "li":
+            self.li_depth += 1
+            if self.li_depth == 1:
+                self.header_parts = []
+                self.sub_items = []
+            elif self.li_depth == 2:
+                self.sub_parts = []
+            else:
+                self.sub_parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if self.skip_stack:
+            if self.skip_stack[-1] == tag:
+                self.skip_stack.pop()
+            return
+
+        if tag == "li" and self.li_depth > 0:
+            if self.li_depth == 2:
+                sub_text = "".join(self.sub_parts).strip()
+                if sub_text:
+                    self.sub_items.append(sub_text)
+                self.sub_parts = []
+            elif self.li_depth == 1:
+                header_text = "".join(self.header_parts).strip()
+                if header_text or self.sub_items:
+                    self.entries.append((header_text, list(self.sub_items)))
+                self.header_parts = []
+                self.sub_items = []
+            self.li_depth -= 1
+
+    def handle_data(self, data):
+        if self._is_skipping():
+            return
+        if self.li_depth == 1:
+            self.header_parts.append(data)
+        elif self.li_depth >= 2:
+            self.sub_parts.append(data)
+
+
+def _extract_year_month_events_from_html(html_text, year, month, day):
+    parser = _YearMonthEventsHTMLParser()
+    parser.feed(html_text or "")
+    parser.close()
+
+    range_re = re.compile(
+        rf"^{month}月\s*(\d{{1,2}})日\s*[-－—–〜～]\s*(?:{month}月\s*)?(\d{{1,2}})日"
+        r"(?=$|\s|[-－—–:：])(?:\s*[-－—–:：]?\s*(.*))?$"
+    )
+    single_pair_re = re.compile(
+        rf"^{month}月\s*(\d{{1,2}})日(?:\s*[・、]\s*(?:{month}月\s*)?(\d{{1,2}})日(?=$|\s|[-－—–:：]))?"
+        r"\s*(?:[-－—–:：]\s*)?(.*)$"
+    )
+
+    events_by_day = {}
+    for raw_header, raw_subs in parser.entries:
+        header = re.sub(r"\s+", " ", raw_header).strip()
+        days = []
+        rest = ""
+
+        m_range = range_re.match(header)
+        if m_range:
+            d1, d2 = int(m_range.group(1)), int(m_range.group(2))
+            rest = m_range.group(3) or ""
+            if d1 <= d2 <= d1 + 5:
+                days = list(range(d1, d2 + 1))
+        else:
+            m_single = single_pair_re.match(header)
+            if m_single:
+                d1 = int(m_single.group(1))
+                d2 = int(m_single.group(2)) if m_single.group(2) else None
+                rest = m_single.group(3) or ""
+                days = [d1] + ([d2] if d2 and d2 != d1 else [])
+
+        if not days:
+            continue
+
+        collected = []
+        if raw_subs:
+            cleaned_rest = _clean_playback_event_text(rest)
+            if cleaned_rest and len(cleaned_rest) >= 10:
+                collected.append(cleaned_rest)
+            for sub in raw_subs:
+                cleaned_sub = _clean_playback_event_text(sub)
+                if cleaned_sub and len(cleaned_sub) >= 8:
+                    collected.append(cleaned_sub)
+        else:
+            cleaned_rest = _clean_playback_event_text(rest)
+            if cleaned_rest and len(cleaned_rest) >= 8:
+                collected.append(cleaned_rest)
+
+        if not collected:
+            continue
+        for d in days:
+            events_by_day.setdefault(d, []).extend(collected)
+
+    exact_events = list(events_by_day.get(day, []))
+    nearby_events = []
+    for d, items in events_by_day.items():
+        if d == day or not (1 <= abs(d - day) <= 3):
+            continue
+        try:
+            ev_date = date(year, month, d)
+        except ValueError:
+            continue
+        for item in items:
+            nearby_events.append({"date": ev_date, "text": item})
+    return exact_events, nearby_events
+
+
+def _fetch_google_news_events_for_date(target_date, limit=5):
+    prev_day = (target_date - timedelta(days=1)).isoformat()
+    next_day = (target_date + timedelta(days=1)).isoformat()
+    q = f"(日本 OR 国内 OR 社会 OR 文化 OR スポーツ) after:{prev_day} before:{next_day}"
+    params = urllib.parse.urlencode({
+        "q": q,
+        "hl": "ja",
+        "gl": "JP",
+        "ceid": "JP:ja",
+    })
+    url = f"{GOOGLE_NEWS_SEARCH_RSS_URL}?{params}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=10) as res:
+        xml_bytes = res.read()
+
+    root = ET.fromstring(xml_bytes)
+    results = []
+    seen = []
+    for item in root.findall(".//item"):
+        pub_raw = (item.findtext("pubDate") or "").strip()
+        if not pub_raw:
+            continue
+        try:
+            pub_dt = email.utils.parsedate_to_datetime(pub_raw)
+        except (TypeError, ValueError):
+            continue
+        if pub_dt.tzinfo is None:
+            pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+        if pub_dt.astimezone(JST).date() != target_date:
+            continue
+
+        raw_title = _clean_rss_text(item.findtext("title") or "")
+        title = re.sub(r"\s+-\s+[^-]{1,40}$", "", raw_title).strip()
+        if not title or _is_pr_title(title) or _is_duplicate_title(title, seen):
+            continue
+        seen.append(title)
+        results.append(title)
+        if len(results) >= limit:
+            break
+    return results
+
+
+def fetch_last_year_events(target_date, limit=8):
+    """去年の同じ日付の出来事候補をWikipedia APIおよびGoogleニュースRSSから取得する"""
+    ref_date, is_leap_fallback = get_last_year_date(target_date)
+    year, month, day = ref_date.year, ref_date.month, ref_date.day
+
+    exact_events = []
+    nearby_events = []
+    nearby_seen = []
+
+    def _merge_results(new_exact, new_nearby):
+        for ev in new_exact:
+            if not _is_duplicate_title(ev, exact_events):
+                exact_events.append(ev)
+        for nb in new_nearby:
+            text = nb.get("text") if isinstance(nb, dict) else ""
+            if text and not _is_duplicate_title(text, exact_events) and not _is_duplicate_title(text, nearby_seen):
+                nearby_seen.append(text)
+                nearby_events.append(nb)
+
+    # Tier 1: Wikipedia Portal:最近の出来事/{year}年{month}月
+    try:
+        portal_page = f"Portal:最近の出来事/{year}年{month}月"
+        parse_data = _fetch_wikipedia_parse_json({
+            "action": "parse",
+            "page": portal_page,
+            "prop": "text",
+            "disableeditsection": "1",
+            "disabletoc": "1",
+            "format": "json",
+            "formatversion": "2",
+            "redirects": "1",
+        })
+        if parse_data and parse_data.get("text"):
+            ex, nb = _extract_portal_current_events_from_html(parse_data["text"], year, month, day)
+            _merge_results(ex, nb)
+    except Exception as exc:
+        print(f"[WARN] Failed to fetch Wikipedia Portal events for {ref_date}: {exc}")
+
+    # Tier 2: Wikipedia {year}年の日本 ({month}月 section)
+    try:
+        japan_page = f"{year}年の日本"
+        section_idx = _find_wikipedia_month_section_index(japan_page, month)
+        if section_idx:
+            parse_data = _fetch_wikipedia_parse_json({
+                "action": "parse",
+                "page": japan_page,
+                "section": section_idx,
+                "prop": "text",
+                "disableeditsection": "1",
+                "disabletoc": "1",
+                "format": "json",
+                "formatversion": "2",
+                "redirects": "1",
+            })
+            if parse_data and parse_data.get("text"):
+                ex, nb = _extract_year_month_events_from_html(parse_data["text"], year, month, day)
+                _merge_results(ex, nb)
+    except Exception as exc:
+        print(f"[WARN] Failed to fetch Wikipedia {year}年の日本 events for {ref_date}: {exc}")
+
+    # Tier 3: Wikipedia {year}年 ({month}月 section) when exact events are sparse
+    if len(exact_events) < 3:
+        try:
+            year_page = f"{year}年"
+            section_idx = _find_wikipedia_month_section_index(year_page, month)
+            if section_idx:
+                parse_data = _fetch_wikipedia_parse_json({
+                    "action": "parse",
+                    "page": year_page,
+                    "section": section_idx,
+                    "prop": "text",
+                    "disableeditsection": "1",
+                    "disabletoc": "1",
+                    "format": "json",
+                    "formatversion": "2",
+                    "redirects": "1",
+                })
+                if parse_data and parse_data.get("text"):
+                    ex, nb = _extract_year_month_events_from_html(parse_data["text"], year, month, day)
+                    _merge_results(ex, nb)
+        except Exception as exc:
+            print(f"[WARN] Failed to fetch Wikipedia {year}年 events for {ref_date}: {exc}")
+
+    # Tier 4: Google News RSS date-range supplement when exact events remain sparse
+    if len(exact_events) < 3:
+        try:
+            gnews_events = _fetch_google_news_events_for_date(ref_date, limit=limit - len(exact_events))
+            _merge_results(gnews_events, [])
+        except Exception as exc:
+            print(f"[WARN] Failed to fetch Google News historical events for {ref_date}: {exc}")
+
+    nearby_events.sort(key=lambda item: (abs((item["date"] - ref_date).days), item["date"]))
+    return {
+        "reference_date": ref_date,
+        "is_leap_fallback": is_leap_fallback,
+        "exact_events": exact_events[:limit],
+        "nearby_events": nearby_events[:5],
+    }
+
+
 def build_prompt(
     headlines_list,
     weather_info,
@@ -553,6 +1016,7 @@ def build_prompt(
     sports_news=None,
     economy_news=None,
     previous_weather_info=None,
+    last_year_events=None,
 ):
     target_date = target_date or datetime.now(JST).date()
     weekday_str = WEEKDAYS_JA[target_date.weekday()]
@@ -570,6 +1034,11 @@ def build_prompt(
             "土日祝のお昼12時の情報番組",
             "お昼の挨拶（「こんにちは！」）と休日の穏やかなトーンで始める",
             "「それでは素敵な午後をお過ごしください」等の休日の締めの挨拶で番組を終える",
+        ),
+        "night": (
+            "夜9時のニュース番組",
+            "夜の挨拶（「こんばんは！」）で落ち着いた親しみやすいトーンで始める",
+            "「それでは素敵な夜をお過ごしください。今日も一日お疲れさまでした」等の夜の締めの挨拶で番組を終える",
         ),
         "midnight": (
             "深夜0時のニュース番組",
@@ -658,6 +1127,75 @@ def build_prompt(
             weather_flow_guide = """5. casterからお天気コーナーへバトンタッチし、weatherがこれから迎える1日（日付が変わって今日）の天気と服装アドバイスを伝える（scene: "weather_map"）。
    - さらにweatherのお天気コーナーの最後に、**1日の天気や気温・季節感を振り返りながら、お天気お姉さんらしいほっこりした話題のコメント**（視聴者を優しく労いつつ、温かい飲み物・お風呂・お布団・季節のちょっとした楽しみなど心が和むひとこと）を1〜2文で親しみやすく添えてコーナーを締める（セリフは「天気と服装」と「振り返りコメント」の2セリフに分けても可）。
    - ※ 深夜0時の放送では**日付にまつわるトリビア（今日は何の日・記念日・祝日・歳時記の豆知識）は話さないこと**（朝8時・昼12時の放送と内容が重複しないようにするため）。また、記載のない天候や気温を断定・捏造しないこと。"""
+    elif slot == "night":
+        tomorrow_date = target_date + timedelta(days=1)
+        default_ref_date, default_leap = get_last_year_date(target_date)
+        if isinstance(last_year_events, dict):
+            ref_date = last_year_events.get("reference_date") or default_ref_date
+            is_leap_fallback = bool(last_year_events.get("is_leap_fallback", default_leap))
+            exact_events = [str(ev).strip() for ev in (last_year_events.get("exact_events") or []) if str(ev).strip()]
+            nearby_events = [
+                nb for nb in (last_year_events.get("nearby_events") or [])
+                if isinstance(nb, dict) and nb.get("date") and str(nb.get("text") or "").strip()
+            ]
+        elif isinstance(last_year_events, list):
+            ref_date = default_ref_date
+            is_leap_fallback = default_leap
+            exact_events = [str(ev).strip() for ev in last_year_events if str(ev).strip()]
+            nearby_events = []
+        else:
+            ref_date = default_ref_date
+            is_leap_fallback = default_leap
+            exact_events = []
+            nearby_events = []
+
+        tomorrow_weather_block = (
+            f"明日（{tomorrow_date.month}月{tomorrow_date.day}日）の天気予報:\n"
+            f"天気={weather_info['text']}, 最高気温={weather_info['max']}℃, "
+            f"最低気温={weather_info['min']}℃, 降水確率={weather_info['rain']}%"
+        )
+        if exact_events:
+            if is_leap_fallback:
+                events_heading = f"去年の2月末（{ref_date.year}年2月28日・うるう日フォールバック）の出来事候補:"
+            else:
+                events_heading = f"去年の同じ日付（{ref_date.year}年{ref_date.month}月{ref_date.day}日）の出来事候補:"
+            events_lines = "\n".join([f"- {ev}" for ev in exact_events])
+            weather_block = f"{tomorrow_weather_block}\n{events_heading}\n{events_lines}"
+            if is_leap_fallback:
+                playback_instruction = (
+                    f"今年はうるう年で去年は2月29日がなかったことに軽く触れつつ、下記の「去年の2月末（{ref_date.year}年2月28日・うるう日フォールバック）の出来事候補」から1つを選んで、"
+                    f"**去年のこの時期を振り返るプレイバックコメント**（「去年の今日はうるう年ではなかったので2月28日の出来事ですが、〜がありましたね」等）を1〜2文で親しみやすく添えてコーナーを締める（セリフは「明日の天気と服装」と「プレイバックコメント」の2セリフに分けても可）。"
+                )
+            else:
+                playback_instruction = (
+                    f"下記の「去年の同じ日付（{ref_date.year}年{ref_date.month}月{ref_date.day}日）の出来事候補」から1つを選んで、"
+                    f"**去年の同じ日付の出来事を振り返るプレイバックコメント**（「去年の今日、{ref_date.year}年{ref_date.month}月{ref_date.day}日には〜がありましたね」等）を1〜2文で親しみやすく添えてコーナーを締める（セリフは「明日の天気と服装」と「プレイバックコメント」の2セリフに分けても可）。"
+                )
+        elif nearby_events:
+            events_lines = "\n".join([
+                f"- {nb['date'].year}年{nb['date'].month}月{nb['date'].day}日: {str(nb['text']).strip()}"
+                for nb in nearby_events
+            ])
+            weather_block = f"{tomorrow_weather_block}\n去年のこの時期（前後数日）の出来事候補:\n{events_lines}"
+            playback_instruction = (
+                "下記の「去年のこの時期（前後数日）の出来事候補」から1つを選び、候補に記載された実際の日付を明示したうえで"
+                "**去年のこの時期を振り返るプレイバックコメント**（「去年のちょうどこの時期、〇月〇日には〜がありましたね」等、同じ日付とは断定せず実際の日付で振り返る表現）を1〜2文で親しみやすく添えてコーナーを締める（セリフは「明日の天気と服装」と「プレイバックコメント」の2セリフに分けても可）。"
+            )
+        else:
+            weather_block = (
+                f"{tomorrow_weather_block}\n"
+                f"去年の同じ日付（{ref_date.year}年{ref_date.month}月{ref_date.day}日）の出来事候補:\n"
+                "- （取得できなかったため、具体的な去年のニュースや出来事は創作せず、1年前の同じ季節感を振り返る一言で締めてください）"
+            )
+            playback_instruction = (
+                "去年の出来事候補が取得できなかったため、**特定のニュース・事件・出来事・日付を創作・推測せず**、"
+                "「早いもので去年の今頃からもう1年が経ちましたね」といった1年前の同じ季節感を温かく振り返るプレイバックコメントを1〜2文で添えてコーナーを締める（セリフは「明日の天気と服装」と「プレイバックコメント」の2セリフに分けても可）。"
+            )
+
+        weather_flow_guide = f"""5. casterからお天気コーナーへバトンタッチし、weatherが明日（{tomorrow_date.month}月{tomorrow_date.day}日）の天気と服装アドバイスを伝える（scene: "weather_map"）。
+   - さらにweatherのお天気コーナーの最後に、{playback_instruction}
+   - 話題選びの配慮: 候補が複数ある場合は、視聴者が振り返りやすい文化・スポーツ・科学・社会・暮らしの話題を優先し、凄惨な事件・事故だけの話題はなるべく避けること。やむを得ず訃報や災害・重い話題を選ぶ場合は落ち着いた丁寧な語り口とし、emotion は "serious" にすること。
+   - ※ 夜9時の放送では**一般の記念日トリビア（「今日は何の日」・祝日・歳時記の豆知識）や1日の天気の振り返りコメントは話さないこと**（朝8時・昼12時・深夜0時の放送と内容が重複しないようにするため）。また、記載のない出来事・天候・気温を捏造しないこと。"""
     else:
         weather_block = (
             "今日の天気:\n"
@@ -1282,7 +1820,7 @@ def parse_args():
     )
     parser.add_argument(
         "--slot",
-        choices=["auto", "morning", "noon", "midnight"],
+        choices=["auto", "morning", "noon", "night", "midnight"],
         default=os.environ.get("BROADCAST_SLOT", "auto"),
         help="Broadcast slot override (auto resolves from cron or JST hour)",
     )
@@ -1360,15 +1898,23 @@ def main():
         f"[INFO] mode={args.mode}, tts_provider={args.tts_provider}, script_model={SCRIPT_MODEL}, "
         f"tts_model={TTS_MODEL}, tts_interval={args.tts_interval}s"
     )
+    weather_target_date, weather_day_offset = resolve_weather_target(schedule_info)
     weather_info, previous_weather_info = fetch_weather(
-        day_offset=schedule_info["day_offset"],
-        target_date=schedule_info["target_date"],
+        day_offset=weather_day_offset,
+        target_date=weather_target_date,
         include_previous=True,
     )
     headline_list = fetch_nhk_headlines(limit=3)
     economy_news = fetch_economy_news(limit=16, per_feed_limit=5, exclude_titles=headline_list)
     sports_news = fetch_nhk_sports_news(limit=8, exclude_titles=headline_list)
     trends = fetch_sns_trends(limit=8)
+    last_year_events = None
+    if schedule_info["slot"] == "night":
+        last_year_events = fetch_last_year_events(schedule_info["target_date"])
+        print(
+            f"[INFO] Fetched last-year playback events ({last_year_events['reference_date']}): "
+            f"exact={len(last_year_events['exact_events'])}, nearby={len(last_year_events['nearby_events'])}"
+        )
 
     from google import genai
 
@@ -1386,6 +1932,7 @@ def main():
         sports_news=sports_news,
         economy_news=economy_news,
         previous_weather_info=previous_weather_info,
+        last_year_events=last_year_events,
     )
     sns_trend, lines, sports_articles, economy_articles = generate_script(
         client,

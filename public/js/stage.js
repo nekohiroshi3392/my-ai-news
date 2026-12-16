@@ -40,6 +40,7 @@ export class BroadcastStage {
     this.cornerBadge = document.getElementById("corner-badge");
 
     this.idleWeatherIcon = document.getElementById("idle-weather-icon");
+    this.idleWeatherCityEl = document.getElementById("idle-weather-city");
     this.idleWeatherSummary = document.getElementById("idle-weather-summary");
     this.topicListEl = document.getElementById("topic-list");
 
@@ -60,6 +61,7 @@ export class BroadcastStage {
     this.sportsDotsEl = document.getElementById("sports-dots");
     this.sportsSourceEl = document.getElementById("sports-source");
 
+    this.weatherHeadingEl = document.getElementById("weather-heading");
     this.weatherIconEl = document.getElementById("weather-icon");
     this.weatherTextEl = document.getElementById("weather-text");
     this.weatherMaxEl = document.getElementById("weather-max");
@@ -84,6 +86,7 @@ export class BroadcastStage {
     };
     this.idleDirector = new IdleDirector(this);
     this.manualOutfitOverride = false;
+    this._programSlot = null;
     this._headlines = [];
     this._economyArticles = [];
     this._activeEconomyIndex = 0;
@@ -177,8 +180,19 @@ export class BroadcastStage {
     setInterval(update, 1000);
   }
 
-  updateWeather(weather) {
+  updateWeather(weather, slot) {
     if (!weather) return;
+    if (slot !== undefined) {
+      this._programSlot = slot || null;
+    }
+    const isTomorrow = this._programSlot === "night";
+    if (this.weatherHeadingEl) {
+      this.weatherHeadingEl.textContent = isTomorrow ? "高松市 明日の天気" : "高松市 今日の天気";
+    }
+    if (this.idleWeatherCityEl) {
+      this.idleWeatherCityEl.textContent = isTomorrow ? "高松市 明日の天気" : "高松市の天気";
+    }
+
     const icon = weather.icon || "☀️";
     const text = weather.text || "晴れ";
     const max = weather.max ?? "--";

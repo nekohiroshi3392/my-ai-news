@@ -19,9 +19,9 @@ class TestGenerateTimeSignals(unittest.TestCase):
     def test_default_hours_count_and_values(self):
         self.assertEqual(
             DEFAULT_TIME_SIGNAL_HOURS,
-            [1, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
+            [1, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23],
         )
-        self.assertEqual(len(DEFAULT_TIME_SIGNAL_HOURS), 15)
+        self.assertEqual(len(DEFAULT_TIME_SIGNAL_HOURS), 14)
 
     def test_12_hour_text_and_readings(self):
         self.assertEqual(format_time_signal_text(1), "午前1時をお知らせします。")

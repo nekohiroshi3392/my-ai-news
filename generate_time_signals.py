@@ -25,7 +25,7 @@ from generate import (
 )
 
 DEFAULT_OUT_DIR = "public/audio/time"
-DEFAULT_TIME_SIGNAL_HOURS = [1, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+DEFAULT_TIME_SIGNAL_HOURS = [1, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23]
 
 HOUR_READINGS = {
     0: "ごぜんれいじ",
@@ -313,7 +313,7 @@ def parse_args():
     parser.add_argument(
         "--hours",
         default="scheduled",
-        help="scheduled (default 15 hours), all (0-23), or comma-separated hours (e.g. 9,20,1)",
+        help="scheduled (default 14 hours), all (0-23), or comma-separated hours (e.g. 9,20,1)",
     )
     parser.add_argument(
         "--speaker",
