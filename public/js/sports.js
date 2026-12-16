@@ -1,3 +1,5 @@
+import { normalizeEconomyArticles } from "./economy.js";
+
 export function normalizeSportsArticles(rawSports) {
   if (!Array.isArray(rawSports)) return [];
   const articles = [];
@@ -41,13 +43,16 @@ export function resolveSportsArticleIndex(articles, line, fallbackIndex = 0) {
   return 0;
 }
 
-export function buildTickerText(headlines, sportsArticles) {
+export function buildTickerText(headlines, sportsArticles, economyArticles = []) {
   const parts = [];
   if (Array.isArray(headlines)) {
     for (const h of headlines) {
       const text = String(h ?? "").trim();
       if (text) parts.push(text);
     }
+  }
+  for (const article of normalizeEconomyArticles(economyArticles)) {
+    parts.push(`[経済・テック] ${article.title}`);
   }
   for (const article of normalizeSportsArticles(sportsArticles)) {
     parts.push(`[スポーツ] ${article.title}`);

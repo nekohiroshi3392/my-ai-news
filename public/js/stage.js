@@ -1,4 +1,8 @@
 import { CharacterView } from "./character.js";
+import {
+  normalizeEconomyArticles,
+  resolveEconomyArticleIndex,
+} from "./economy.js";
 import { IdleDirector } from "./idle-director.js";
 import {
   buildTickerText,
@@ -18,6 +22,7 @@ const SCENE_BADGES = {
   time_signal: "TIME SIGNAL / 時報",
   studio: "STUDIO / ニュース",
   discussion: "DISCUSSION / 解説",
+  economy: "ECONOMY / 経済・テック",
   sports: "SPORTS / スポーツ",
   weather_map: "WEATHER / お天気",
   sns_trend: "SNS TREND / 話題",
@@ -37,6 +42,14 @@ export class BroadcastStage {
     this.idleWeatherIcon = document.getElementById("idle-weather-icon");
     this.idleWeatherSummary = document.getElementById("idle-weather-summary");
     this.topicListEl = document.getElementById("topic-list");
+
+    this.economyPanelEl = document.getElementById("economy-panel");
+    this.economyCounterEl = document.getElementById("economy-counter");
+    this.economyCategoryEl = document.getElementById("economy-category");
+    this.economyTitleEl = document.getElementById("economy-title");
+    this.economySummaryEl = document.getElementById("economy-summary");
+    this.economyDotsEl = document.getElementById("economy-dots");
+    this.economySourceEl = document.getElementById("economy-source");
 
     this.sportsPanelEl = document.getElementById("sports-panel");
     this.sportsCounterEl = document.getElementById("sports-counter");
@@ -72,6 +85,8 @@ export class BroadcastStage {
     this.idleDirector = new IdleDirector(this);
     this.manualOutfitOverride = false;
     this._headlines = [];
+    this._economyArticles = [];
+    this._activeEconomyIndex = 0;
     this._sportsArticles = [];
     this._activeSportsIndex = 0;
 
@@ -183,7 +198,11 @@ export class BroadcastStage {
   }
 
   _renderTicker() {
-    const tickerText = buildTickerText(this._headlines, this._sportsArticles);
+    const tickerText = buildTickerText(
+      this._headlines,
+      this._sportsArticles,
+      this._economyArticles
+    );
     if (tickerText) {
       this.tickerContentEl.textContent = tickerText;
     }
@@ -199,6 +218,54 @@ export class BroadcastStage {
       this.topicListEl.appendChild(li);
     }
     this._renderTicker();
+  }
+
+  updateEconomy(economy) {
+    this._economyArticles = normalizeEconomyArticles(economy);
+    this._activeEconomyIndex = 0;
+    if (this._economyArticles.length > 0) {
+      this.showEconomyArticle(0);
+    } else if (this.economyPanelEl) {
+      if (this.economyCounterEl) this.economyCounterEl.textContent = "";
+      if (this.economyCategoryEl) this.economyCategoryEl.textContent = "AI・テック";
+      if (this.economyTitleEl) this.economyTitleEl.textContent = "経済・テックニュース";
+      if (this.economySummaryEl) this.economySummaryEl.textContent = "";
+      if (this.economySourceEl) this.economySourceEl.textContent = "";
+      if (this.economyDotsEl) this.economyDotsEl.innerHTML = "";
+    }
+    this._renderTicker();
+  }
+
+  showEconomyArticle(index) {
+    const articles = this._economyArticles;
+    if (!Array.isArray(articles) || articles.length === 0) return;
+    const safeIdx = Math.max(0, Math.min(articles.length - 1, Number(index) || 0));
+    this._activeEconomyIndex = safeIdx;
+    const article = articles[safeIdx];
+
+    if (this.economyCounterEl) {
+      this.economyCounterEl.textContent = `${safeIdx + 1} / ${articles.length}`;
+    }
+    if (this.economyCategoryEl) {
+      this.economyCategoryEl.textContent = article.category || "AI・テック";
+    }
+    if (this.economyTitleEl) {
+      this.economyTitleEl.textContent = article.title;
+    }
+    if (this.economySummaryEl) {
+      this.economySummaryEl.textContent = article.summary;
+    }
+    if (this.economySourceEl) {
+      this.economySourceEl.textContent = article.source || "テック経済ニュース";
+    }
+    if (this.economyDotsEl) {
+      this.economyDotsEl.innerHTML = "";
+      for (let i = 0; i < articles.length; i++) {
+        const dot = document.createElement("span");
+        dot.className = i === safeIdx ? "economy-dot active" : "economy-dot";
+        this.economyDotsEl.appendChild(dot);
+      }
+    }
   }
 
   updateSports(sports) {
@@ -276,6 +343,7 @@ export class BroadcastStage {
       "time_signal",
       "studio",
       "discussion",
+      "economy",
       "sports",
       "weather_map",
       "sns_trend",
@@ -349,7 +417,7 @@ export class BroadcastStage {
       return;
     }
 
-    if (scene === "studio" || scene === "discussion" || scene === "sports") {
+    if (scene === "studio" || scene === "discussion" || scene === "economy" || scene === "sports") {
       this.characters.caster.setVisible(true);
       this.characters.commentator.setVisible(true);
       this.characters.weather.setVisible(false);
@@ -369,7 +437,16 @@ export class BroadcastStage {
           listener.setEmotion("neutral");
         }
       }
-      if (scene === "sports") {
+      if (scene === "economy") {
+        const economyIdx = resolveEconomyArticleIndex(
+          this._economyArticles,
+          line,
+          this._activeEconomyIndex
+        );
+        if (economyIdx >= 0) {
+          this.showEconomyArticle(economyIdx);
+        }
+      } else if (scene === "sports") {
         const sportsIdx = resolveSportsArticleIndex(
           this._sportsArticles,
           line,

@@ -16,6 +16,26 @@ const DEMO_PROGRAM = {
     "冬型の気圧配置が緩み、日中は穏やかな晴れの予想",
     "省エネ家電の買い替え支援、今月末で申請締切へ",
   ],
+  economy: [
+    {
+      category: "生成AI",
+      title: "Google、音楽生成AI「Lyria 4」発表 鼻歌から部分編集も",
+      summary: "鼻歌や歌声の入力に加え、生成した楽曲の歌詞や楽器の一部だけを対話的に修正できる新モデルが発表されました。",
+      source: "ITmedia AI+",
+    },
+    {
+      category: "ロボット",
+      title: "迎撃ドローンを「群れ」で自律運用 防衛省向けにAI共同開発",
+      summary: "複数の無人機をAIで連携させ、少人数で同時に運用する自律制御システムの開発契約が新たに締結されました。",
+      source: "CNET Japan",
+    },
+    {
+      category: "ガジェット",
+      title: "2027年もPC・スマホ価格の高止まり継続か AI向け部品需要が影響",
+      summary: "メモリ相場の一部に落ち着きが見られるものの、AIサーバー向け需要が続き携帯端末やPCの高価格傾向が懸念されています。",
+      source: "GIZMODO JP",
+    },
+  ],
   sports: [
     {
       category: "サッカー",
@@ -75,6 +95,54 @@ const DEMO_PROGRAM = {
     },
     {
       speaker: "caster",
+      scene: "economy",
+      emotion: "happy",
+      economy_index: 0,
+      text: "続いてはAIや最新テックの経済ニュースです。Googleが鼻歌から楽曲を作り、部分的な編集もできる音楽生成AIを発表しました。",
+      durationMs: 3400,
+    },
+    {
+      speaker: "commentator",
+      scene: "economy",
+      emotion: "neutral",
+      economy_index: 0,
+      text: "一発生成から『部分的な作り直し』へ進化したことで、プロの制作現場やクリエイター経済での実用性が一気に高まりますね。",
+      durationMs: 3500,
+    },
+    {
+      speaker: "caster",
+      scene: "economy",
+      emotion: "neutral",
+      economy_index: 1,
+      text: "2本目はロボットとドローンの話題です。複数の迎撃ドローンをAIで『群れ』として自律運用する技術の共同開発が決まりました。",
+      durationMs: 3400,
+    },
+    {
+      speaker: "commentator",
+      scene: "economy",
+      emotion: "serious",
+      economy_index: 1,
+      text: "少人数で複数機を動かせる自律制御は人手不足対策にも直結するため、今後は防災やインフラ点検への波及も注目されます。",
+      durationMs: 3500,
+    },
+    {
+      speaker: "caster",
+      scene: "economy",
+      emotion: "neutral",
+      economy_index: 2,
+      text: "3本目はガジェット価格の動向です。AIデータセンター向け部品需要の高まりを背景に、来年もPCやスマホの高値圏が続く見通しです。",
+      durationMs: 3500,
+    },
+    {
+      speaker: "commentator",
+      scene: "economy",
+      emotion: "neutral",
+      economy_index: 2,
+      text: "消費者の買い替えサイクルが延びる分、メーカー各社には長く使える付加価値やAI機能の差別化がいっそう求められそうです。",
+      durationMs: 3400,
+    },
+    {
+      speaker: "caster",
       scene: "sports",
       emotion: "happy",
       sports_index: 0,
@@ -122,6 +190,7 @@ let isPlaying = false;
 let latestProgramData = null;
 let manualMouthState = null;
 let scheduledTimerId = null;
+let demoEconomyPreviewIdx = 0;
 let demoSportsPreviewIdx = 0;
 
 const playBtn = document.getElementById("playBtn");
@@ -150,6 +219,7 @@ function hydrateProgramMeta(data) {
   if (!data) return;
   if (data.weather) stage.updateWeather(data.weather);
   if (data.headlines) stage.updateHeadlines(data.headlines);
+  stage.updateEconomy(data.economy || []);
   stage.updateSports(data.sports || []);
   if (data.sns_trend) stage.updateSnsTrend(data.sns_trend);
   if (Array.isArray(data.holidays)) timeSignal.updateHolidays(data.holidays);
@@ -324,6 +394,9 @@ function setupControls() {
     btn.addEventListener("click", () => {
       stopPlayback();
       const scene = btn.getAttribute("data-test-scene");
+      if (scene !== "economy") {
+        demoEconomyPreviewIdx = 0;
+      }
       if (scene !== "sports") {
         demoSportsPreviewIdx = 0;
       }
@@ -332,6 +405,30 @@ function setupControls() {
         return;
       }
       hydrateProgramMeta(DEMO_PROGRAM);
+      if (scene === "economy") {
+        const articles = DEMO_PROGRAM.economy || [];
+        const idx = articles.length > 0 ? demoEconomyPreviewIdx % articles.length : 0;
+        const article = articles[idx];
+        const speaker = idx % 2 === 1 ? "commentator" : "caster";
+        const previewText = article
+          ? `[テスト表示] 経済・テック (${idx + 1}/${articles.length}): ${article.title}`
+          : "[テスト表示] シーン: economy";
+        stage.presentLine(
+          {
+            speaker,
+            scene: "economy",
+            emotion: "neutral",
+            economy_index: idx,
+            text: previewText,
+          },
+          0,
+          1
+        );
+        if (articles.length > 0) {
+          demoEconomyPreviewIdx = (idx + 1) % articles.length;
+        }
+        return;
+      }
       if (scene === "sports") {
         const articles = DEMO_PROGRAM.sports || [];
         const idx = articles.length > 0 ? demoSportsPreviewIdx % articles.length : 0;

@@ -122,8 +122,11 @@ class TestSportsNews(unittest.TestCase):
             ],
         }
 
-        sns_trend, lines, sports_articles = generate.normalize_script_data(raw, has_sports_source=True)
+        sns_trend, lines, sports_articles, economy_articles = generate.normalize_script_data(
+            raw, has_sports_source=True
+        )
         self.assertEqual(sns_trend, {"keyword": "#トレンド", "summary": "話題のまとめ"})
+        self.assertEqual(economy_articles, [])
         self.assertEqual(len(sports_articles), 3)
         self.assertTrue(all(a["source"] == "NHK スポーツ" for a in sports_articles))
 
@@ -149,8 +152,11 @@ class TestSportsNews(unittest.TestCase):
             ],
         }
 
-        _, lines, sports_articles = generate.normalize_script_data(raw, has_sports_source=False)
+        _, lines, sports_articles, economy_articles = generate.normalize_script_data(
+            raw, has_sports_source=False
+        )
         self.assertEqual(sports_articles, [])
+        self.assertEqual(economy_articles, [])
         self.assertEqual([ln["scene"] for ln in lines], ["studio", "sns_trend"])
 
 
