@@ -28,6 +28,12 @@ WEATHER_URL = (
 )
 NHK_RSS_URL = "https://www.nhk.or.jp/rss/news/cat0.xml"
 NHK_SPORTS_RSS_URL = "https://www.nhk.or.jp/rss/news/cat7.xml"
+ECONOMY_RSS_FEEDS = [
+    ("ITmedia AI+", "https://rss.itmedia.co.jp/rss/2.0/aiplus.xml"),
+    ("CNET Japan", "https://feeds.japan.cnet.com/rss/cnet/all.rdf"),
+    ("PC Watch", "https://pc.watch.impress.co.jp/data/rss/1.0/pcw/feed.rdf"),
+    ("GIZMODO JP", "https://www.gizmodo.jp/index.xml"),
+]
 GOOGLE_TRENDS_RSS_URL = "https://trends.google.co.jp/trending/rss?geo=JP"
 HT_NS = "https://trends.google.com/trending/rss"
 
@@ -79,6 +85,20 @@ PRONUNCIATION_REGEX_RULES = [
     (re.compile(r"(?<![A-Za-z])NHK(?![A-Za-z])"), "エヌエイチケー"),
     (re.compile(r"(?<![A-Za-z])GDP(?![A-Za-z])"), "ジーディーピー"),
     (re.compile(r"(?<![A-Za-z])IT(?![A-Za-z])"), "アイティー"),
+    (re.compile(r"(?<![A-Za-z])DX(?![A-Za-z])"), "ディーエックス"),
+    (re.compile(r"(?<![A-Za-z])EV(?![A-Za-z])"), "イーブイ"),
+    (re.compile(r"(?<![A-Za-z])PC(?![A-Za-z])"), "ピーシー"),
+    (re.compile(r"(?<![A-Za-z])OS(?![A-Za-z])"), "オーエス"),
+    (re.compile(r"(?<![A-Za-z])GPU(?![A-Za-z])"), "ジーピーユー"),
+    (re.compile(r"(?<![A-Za-z])CPU(?![A-Za-z])"), "シーピーユー"),
+    (re.compile(r"(?<![A-Za-z])API(?![A-Za-z])"), "エーピーアイ"),
+    (re.compile(r"(?<![A-Za-z])LLM(?![A-Za-z])"), "エルエルエム"),
+    (re.compile(r"(?<![A-Za-z])CES(?![A-Za-z])"), "シーイーエス"),
+    (re.compile(r"(?<![A-Za-z])VR(?![A-Za-z])"), "ブイアール"),
+    (re.compile(r"(?<![A-Za-z])AR(?![A-Za-z])"), "エーアール"),
+    (re.compile(r"(?<![A-Za-z])IoT(?![A-Za-z])"), "アイオーティー"),
+    (re.compile(r"(?<![A-Za-z0-9])5G(?![A-Za-z0-9])"), "ファイブジー"),
+    (re.compile(r"(?<![A-Za-z0-9])6G(?![A-Za-z0-9])"), "シックスジー"),
     (re.compile(r"(?<![A-Za-z])W杯"), "ワールドカップ"),
     (re.compile(r"(?<![A-Za-z])MLB(?![A-Za-z])"), "エムエルビー"),
     (re.compile(r"(?<![A-Za-z])NBA(?![A-Za-z])"), "エヌビーエー"),
@@ -119,6 +139,19 @@ def normalize_text_for_irodori(text):
 SCRIPT_RESPONSE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
+        "economy": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "category": {"type": "STRING"},
+                    "title": {"type": "STRING"},
+                    "summary": {"type": "STRING"},
+                    "source": {"type": "STRING"},
+                },
+                "required": ["category", "title", "summary", "source"],
+            },
+        },
         "sports": {
             "type": "ARRAY",
             "items": {
@@ -154,12 +187,13 @@ SCRIPT_RESPONSE_SCHEMA = {
                     },
                     "scene": {
                         "type": "STRING",
-                        "enum": ["studio", "discussion", "sports", "weather_map", "sns_trend"],
+                        "enum": ["studio", "discussion", "economy", "sports", "weather_map", "sns_trend"],
                     },
                     "emotion": {
                         "type": "STRING",
                         "enum": ["neutral", "happy", "serious"],
                     },
+                    "economy_index": {"type": "INTEGER"},
                     "sports_index": {"type": "INTEGER"},
                     "text": {"type": "STRING"},
                     "reading": {"type": "STRING"},
@@ -168,7 +202,7 @@ SCRIPT_RESPONSE_SCHEMA = {
             },
         },
     },
-    "required": ["sports", "sns_trend", "lines"],
+    "required": ["economy", "sports", "sns_trend", "lines"],
 }
 
 
@@ -367,6 +401,68 @@ def fetch_nhk_sports_news(limit=8, exclude_titles=None):
         return []
 
 
+def _is_pr_title(title):
+    return bool(re.match(r"^(?:[\[【]\s*PR\s*[\]】]|PR[:：])", title or "", re.IGNORECASE))
+
+
+def fetch_economy_news(limit=16, per_feed_limit=5, exclude_titles=None, feeds=None):
+    """テック・経済系RSSからAI・ロボット・ガジェット記事候補を均等に取得する（失敗時は空リストを返す）"""
+    import feedparser
+
+    excluded = [_clean_rss_text(t) for t in (exclude_titles or []) if _clean_rss_text(t)]
+    seen = list(excluded)
+    buckets = []
+
+    for source_name, feed_url in (feeds if feeds is not None else ECONOMY_RSS_FEEDS):
+        bucket = []
+        try:
+            feed = feedparser.parse(feed_url)
+            for entry in getattr(feed, "entries", []) or []:
+                raw_title = (
+                    entry.get("title", "")
+                    if isinstance(entry, dict)
+                    else getattr(entry, "title", "")
+                )
+                title = _clean_rss_text(raw_title)
+                if not title or _is_pr_title(title) or _is_duplicate_title(title, seen):
+                    continue
+                raw_summary = (
+                    entry.get("summary") or entry.get("description") or ""
+                    if isinstance(entry, dict)
+                    else getattr(entry, "summary", "") or getattr(entry, "description", "") or ""
+                )
+                summary = _clean_rss_text(raw_summary)
+                if len(summary) > 220:
+                    summary = summary[:219] + "…"
+                bucket.append({
+                    "title": title,
+                    "summary": summary,
+                    "source": source_name,
+                })
+                seen.append(title)
+                if len(bucket) >= per_feed_limit:
+                    break
+        except Exception as exc:
+            print(f"[WARN] Failed to fetch economy RSS ({source_name}): {exc}")
+        if bucket:
+            buckets.append(bucket)
+
+    merged = []
+    idx = 0
+    while len(merged) < limit:
+        added_in_round = False
+        for bucket in buckets:
+            if idx < len(bucket):
+                merged.append(bucket[idx])
+                added_in_round = True
+                if len(merged) >= limit:
+                    break
+        if not added_in_round:
+            break
+        idx += 1
+    return merged
+
+
 def fetch_sns_trends(limit=8):
     """Google Trends 日本版RSSから急上昇トレンドを取得する（失敗時は空リストを返す）"""
     try:
@@ -399,7 +495,15 @@ def fetch_sns_trends(limit=8):
         return []
 
 
-def build_prompt(headlines_list, weather_info, trends, slot="morning", target_date=None, sports_news=None):
+def build_prompt(
+    headlines_list,
+    weather_info,
+    trends,
+    slot="morning",
+    target_date=None,
+    sports_news=None,
+    economy_news=None,
+):
     target_date = target_date or datetime.now(JST).date()
     weekday_str = WEEKDAYS_JA[target_date.weekday()]
     holiday_name = get_jp_holiday_name(target_date)
@@ -427,6 +531,25 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
 
     headlines = "\n".join([f"- {t}" for t in headlines_list])
 
+    economy_items = [e for e in (economy_news or []) if isinstance(e, dict) and e.get("title")]
+    if economy_items:
+        economy_lines = []
+        for e in economy_items:
+            src_tag = f"[{e['source']}] " if e.get("source") else ""
+            lead = f" / リード: {e['summary']}" if e.get("summary") else ""
+            economy_lines.append(f"- {src_tag}見出し: {e['title']}{lead}")
+        economy_block = "\n".join(economy_lines)
+        economy_flow_guide = """3. 【経済・テックニュースコーナー（scene: "economy"）】
+   - 下記の「経済・テックニュース候補」から**AI・ロボット／ドローン・ガジェット・最新テックの経済／ビジネス話題**を中心に、同一の発表・製品が重複しないよう最大3本（通常3本、候補が少ない場合は取得件数分）を選ぶ。特定分野に偏りすぎないようジャンルバランスも意識すること。
+   - 選んだ記事を出力JSONの "economy" 配列に格納する。各要素の "category" には短いジャンル名（例: 生成AI、ロボット、ガジェット、テック経済 等）、"title" には画面用の見出し（20〜36文字程度）、"summary" には画面カード用の2〜3行の簡潔な記事要約（55〜95文字程度）、"source" には候補のメディア名（例: ITmedia AI+、CNET Japan 等）を入れること。
+   - **進行・掛け合いルール**: 総合ニュースと同じように、各記事（economy_index: 0, 1, 2）について、まず caster が記事を分かりやすく紹介し、直後に caster（生活者・ユーザー目線）と commentator（ビジネス・市場・技術動向の視点）で **2往復程度の短い討論・意見交換** を行う。
+   - **シーン指定**: このコーナーのセリフ（casterの紹介も討論も含めすべて）は **scene: "economy"** とし、対応する記事の 0 始まりインデックスを **economy_index** に設定すること（議論中も scene: "discussion" へ切り替えず "economy" のままにする）。
+   - **事実厳守**: 製品名・価格・スペック・企業名・数値は必ず下記の見出し・リード文に記載された事実のみを用い、記載のない数値や仕様を創作しないこと。"""
+    else:
+        economy_block = "- （取得できなかったため、経済・テックニュースコーナーは省略し economy は [] にしてください）"
+        economy_flow_guide = """3. 【経済・テックニュースコーナー（今回は省略）】
+   - 経済・テックニュース候補が取得できなかったため、出力JSONの "economy" は空配列 [] とし、scene: "economy" のセリフは出力しないこと。"""
+
     sports_items = [s for s in (sports_news or []) if isinstance(s, dict) and s.get("title")]
     if sports_items:
         sports_lines = []
@@ -438,7 +561,7 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
         sports_block = "- （取得できなかったため、スポーツニュースコーナーは省略し sports は [] にしてください）"
 
     if len(sports_items) >= 3:
-        sports_flow_guide = """3. 【スポーツニュースコーナー（scene: "sports"）】
+        sports_flow_guide = """4. 【スポーツニュースコーナー（scene: "sports"）】
    - 下記の「スポーツニュース候補」から重複のない3件を選び、出力JSONの "sports" 配列に格納する（index 0・1は presenter: "caster"、index 2は presenter: "commentator"）。
    - 各記事の "category" には短い競技・リーグ名（例: サッカー、プロ野球、NBA、スキー 等）、"title" には画面用の見出し（20〜36文字程度）、"summary" には画面カード用の2〜3行の簡潔な記事要約（55〜95文字程度）を入れること。
    - **キャスター単独パート（sports_index: 0, 1）**: casterが単独で2件を順番に記事としてテンポよく読み上げる（各記事1〜2セリフ、emotion は明るい話題なら "happy" または "neutral"、commentatorとの掛け合いは行わない）。
@@ -446,11 +569,11 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
    - **コメンテーターの語り口ルール**: 単なる原稿読みではなく、解説者自身の目線で自然に切り込むこと。毎回同じ大袈裟な言い回しにならないよう、記事の主題に合わせて自然な導入（例：「私が今注目しているのは〜」「個人的に気になっているのが〜」「この試合で注目なのが〜」「勝負のポイントとして見たいのが〜」「〇〇選手に注目しているのですが〜」など）を使い分け、見どころ・勝負の鍵・背景への視点を1つ添えること。
    - **事実厳守**: 勝敗・スコア・順位・選手名・チーム名は必ず下記の見出し・リード文に記載された事実のみを用い、記載のない数値や結果を創作しないこと。"""
     elif sports_items:
-        sports_flow_guide = """3. 【スポーツニュースコーナー（scene: "sports"）】
+        sports_flow_guide = """4. 【スポーツニュースコーナー（scene: "sports"）】
    - 下記の「スポーツニュース候補」から最大2件を "sports" 配列に格納し（presenter はすべて "caster"）、casterが単独で記事としてテンポよく読み上げる（各記事1〜2セリフ、sports_index は 0 から順に設定、commentatorパートは省略）。
    - **事実厳守**: 勝敗・スコア・順位・選手名・チーム名は必ず下記の見出し・リード文に記載された事実のみを用い、記載のない数値や結果を創作しないこと。"""
     else:
-        sports_flow_guide = """3. 【スポーツニュースコーナー（今回は省略）】
+        sports_flow_guide = """4. 【スポーツニュースコーナー（今回は省略）】
    - スポーツニュース候補が取得できなかったため、出力JSONの "sports" は空配列 [] とし、scene: "sports" のセリフは出力しないこと。"""
 
     if trends:
@@ -464,7 +587,7 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
         trends_block = "- （取得できなかったため、季節や生活にまつわる身近でポジティブな話題を1つ選んでください）"
 
     return f"""
-以下のニュース見出し・スポーツニュース候補・天気情報・SNS急上昇トレンド候補から、{program_label}の短い台本をJSONで作成してください。
+以下のニュース見出し・経済・テックニュース候補・スポーツニュース候補・天気情報・SNS急上昇トレンド候補から、{program_label}の短い台本をJSONで作成してください。
 本日の放送日: {date_label}
 
 【出演者】
@@ -474,18 +597,22 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
 
 【番組の流れ】
 1. casterの挨拶（scene: "studio"、{opening_guide}）
-2. 3件の総合ニュースを順番に紹介。各ニュースをcasterが読み上げた直後に、casterとcommentatorで2〜3往復の短い討論・意見交換を行う（討論中は scene: "discussion"）。
+2. 3件の総合ニュースを順番に紹介。各ニュースをcasterが読み上げた直後に、casterとcommentatorで2往復程度の短い討論・意見交換を行う（討論中は scene: "discussion"）。
+{economy_flow_guide}
 {sports_flow_guide}
-4. casterからお天気コーナーへバトンタッチし、weatherが今日の天気と服装アドバイスを伝える（scene: "weather_map"）。
+5. casterからお天気コーナーへバトンタッチし、weatherが今日の天気と服装アドバイスを伝える（scene: "weather_map"）。
    - さらにweatherのお天気コーナーの最後に、**今日の天気（天候・気温・季節感など）または今日の日付（{target_date.month}月{target_date.day}日・祝日や広く知られた記念日・歳時記）にまつわる短いトリビア（豆知識）**を1〜2文で親しみやすく紹介してコーナーを締める（セリフは「天気と服装」と「トリビア」の2セリフに分けても可）。
    - ※ 存在があいまいなマイナー記念日は捏造せず、広く知られた記念日・祝日・季節や天気の確かな豆知識を選ぶこと。
-5. 【SNSトレンド＆番組の締め（scene: "sns_trend"）】
-   - casterが1人で、下記の「SNSトレンド候補」から直前の総合ニュース3件およびスポーツニュースと重複せず、締めにふさわしい明るめ・興味深い話題を1つ選んで紹介する（暗い事件・事故は避ける）。
+6. 【SNSトレンド＆番組の締め（scene: "sns_trend"）】
+   - casterが1人で、下記の「SNSトレンド候補」から直前の総合ニュース3件・経済・テックニュースおよびスポーツニュースと重複せず、締めにふさわしい明るめ・興味深い話題を1つ選んで紹介する（暗い事件・事故は避ける）。
    - トピックの簡単な紹介と、caster自身のちょっとした感想を述べ、そのまま{closing_guide}。
    - ※ このコーナー（scene: "sns_trend"）ではcommentatorとの掛け合いは行わず、speakerは必ず "caster" のみにすること。
 
 【出力形式（JSONのみ・余計な説明不要）】
 {{
+  "economy": [
+    {{"category": "ジャンル名", "title": "画面カード用の記事見出し", "summary": "画面カード用の2〜3行要約（55〜95文字程度）", "source": "メディア名"}}
+  ],
   "sports": [
     {{"category": "競技・リーグ名", "title": "画面カード用の記事見出し", "summary": "画面カード用の2〜3行要約（55〜95文字程度）", "presenter": "caster"|"commentator"}}
   ],
@@ -494,7 +621,7 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
     "summary": "画面パネル用の1文要約（30〜50文字程度）"
   }},
   "lines": [
-    {{"speaker": "caster"|"commentator"|"weather", "scene": "studio"|"discussion"|"sports"|"weather_map"|"sns_trend", "emotion": "neutral"|"happy"|"serious", "sports_index": 0, "text": "画面字幕用の自然な日本語文", "reading": "音声合成用の読み上げ文"}}
+    {{"speaker": "caster"|"commentator"|"weather", "scene": "studio"|"discussion"|"economy"|"sports"|"weather_map"|"sns_trend", "emotion": "neutral"|"happy"|"serious", "economy_index": 0, "sports_index": 0, "text": "画面字幕用の自然な日本語文", "reading": "音声合成用の読み上げ文"}}
   ]
 }}
 
@@ -502,17 +629,21 @@ def build_prompt(headlines_list, weather_info, trends, slot="morning", target_da
 - 1セリフはテンポよく1〜2文（40〜80文字程度）に収めること。
 - 単なる相槌ではなく、討論では異なる視点や具体的な論点を1つ入れること。
 - 事件・事故・暗い話題は必ず emotion を "serious" にすること。
+- economy_index は scene: "economy" のセリフにのみ 0 始まりで設定し、他の scene には付けないこと。
 - sports_index は scene: "sports" のセリフにのみ 0 始まりで設定し、他の scene には付けないこと。
 - scene: "sns_trend" のセリフは1〜2個にまとめ、speaker は必ず "caster" にすること。
 - text は画面テロップ用の自然な表記（漢字・英字・記号可）、reading は音声合成（TTS）専用の表記にすること。
 - reading 作成ルール（全文をひらがなにするとイントネーションが崩れるため、誤読されやすい部分だけ開くこと）：
-  1. 固有名詞・人名・地名・選手名・文化用語で誤読されやすい漢字はひらがな・カタカナにする（例：上方演芸→かみがたえんげい、高松市→たかまつし）。
+  1. 固有名詞・人名・地名・選手名・企業名・製品名で誤読されやすい漢字はひらがな・カタカナにする（例：上方演芸→かみがたえんげい、高松市→たかまつし）。
   2. 読みが複数ある同形異音語は文脈に合わせてひらがなにする（例：今日→きょう、行う→おこなう、市場→しじょう、人気→にんき、1日→ついたち/いちにち、日本→にほん、〜中→ちゅう/じゅう、風→かぜ/ふう、勝敗・得点など）。
-  3. 英略語・スポーツ略称・数値と単位は読み仮名にし、ハッシュタグ「#」等の記号は除く（例：AI→エーアイ、SNS→エスエヌエス、W杯→ワールドカップ、NBA→エヌビーエー、MLB→エムエルビー、Jリーグ→ジェイリーグ、14℃→じゅうよんど、20%→にじゅっぱーせんと）。
+  3. 英略語・テック／スポーツ略称・数値と単位は読み仮名にし、ハッシュタグ「#」等の記号は除く（例：AI→エーアイ、SNS→エスエヌエス、DX→ディーエックス、EV→イーブイ、PC→ピーシー、GPU→ジーピーユー、LLM→エルエルエム、IoT→アイオーティー、5G→ファイブジー、W杯→ワールドカップ、NBA→エヌビーエー、MLB→エムエルビー、Jリーグ→ジェイリーグ、14℃→じゅうよんど、20%→にじゅっぱーせんと）。
   4. 息継ぎ・文節の切れ目に自然な読点「、」を入れること。
 
 総合ニュース:
 {headlines}
+
+経済・テックニュース候補:
+{economy_block}
 
 スポーツニュース候補（NHKスポーツ）:
 {sports_block}
@@ -577,8 +708,30 @@ def generate_script_realtime(client, prompt):
     return json.loads(res.text)
 
 
-def normalize_script_data(data, has_sports_source=True):
+def normalize_script_data(data, has_sports_source=True, has_economy_source=True):
     data = data if isinstance(data, dict) else {}
+
+    raw_economy = data.get("economy") if has_economy_source else []
+    economy_articles = []
+    if isinstance(raw_economy, list):
+        for item in raw_economy:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()
+            if not title:
+                continue
+            summary = str(item.get("summary") or "").strip()
+            category = str(item.get("category") or "").strip() or "AI・テック"
+            source = str(item.get("source") or "").strip() or "テック経済ニュース"
+            economy_articles.append({
+                "category": category,
+                "title": title,
+                "summary": summary,
+                "source": source,
+            })
+            if len(economy_articles) >= 3:
+                break
+
     raw_sports = data.get("sports") if has_sports_source else []
     sports_articles = []
     if isinstance(raw_sports, list):
@@ -612,6 +765,7 @@ def normalize_script_data(data, has_sports_source=True):
         else (len(sports_articles) - 1 if sports_articles else 0)
     )
 
+    last_economy_idx = 0
     last_sports_idx = 0
     normalized_lines = []
     for raw_line in data.get("lines") or []:
@@ -619,9 +773,23 @@ def normalize_script_data(data, has_sports_source=True):
             continue
         item = dict(raw_line)
         scene = item.get("scene")
-        if scene == "sports":
+        if scene == "economy":
+            if not economy_articles:
+                continue
+            item.pop("sports_index", None)
+            if item.get("speaker") not in ("caster", "commentator"):
+                item["speaker"] = "caster"
+            raw_idx = item.get("economy_index")
+            if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and 0 <= raw_idx < len(economy_articles):
+                resolved_idx = raw_idx
+            else:
+                resolved_idx = min(max(0, last_economy_idx), len(economy_articles) - 1)
+            item["economy_index"] = resolved_idx
+            last_economy_idx = resolved_idx
+        elif scene == "sports":
             if not sports_articles:
                 continue
+            item.pop("economy_index", None)
             if item.get("speaker") not in ("caster", "commentator"):
                 item["speaker"] = "caster"
             raw_idx = item.get("sports_index")
@@ -634,6 +802,7 @@ def normalize_script_data(data, has_sports_source=True):
             item["sports_index"] = resolved_idx
             last_sports_idx = resolved_idx
         else:
+            item.pop("economy_index", None)
             item.pop("sports_index", None)
             if scene == "sns_trend":
                 item["speaker"] = "caster"
@@ -648,10 +817,18 @@ def normalize_script_data(data, has_sports_source=True):
     else:
         sns_trend = {"keyword": "", "summary": ""}
 
-    return sns_trend, normalized_lines, sports_articles
+    return sns_trend, normalized_lines, sports_articles, economy_articles
 
 
-def generate_script(client, prompt, mode, timeout_sec, poll_sec, has_sports_source=True):
+def generate_script(
+    client,
+    prompt,
+    mode,
+    timeout_sec,
+    poll_sec,
+    has_sports_source=True,
+    has_economy_source=True,
+):
     if mode == "batch":
         try:
             ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -675,7 +852,11 @@ def generate_script(client, prompt, mode, timeout_sec, poll_sec, has_sports_sour
     else:
         data = generate_script_realtime(client, prompt)
 
-    return normalize_script_data(data, has_sports_source=has_sports_source)
+    return normalize_script_data(
+        data,
+        has_sports_source=has_sports_source,
+        has_economy_source=has_economy_source,
+    )
 
 
 def _write_audio_bytes(audio_bytes, out_path):
@@ -1092,6 +1273,7 @@ def main():
     )
     weather_info = fetch_weather(day_offset=schedule_info["day_offset"])
     headline_list = fetch_nhk_headlines(limit=3)
+    economy_news = fetch_economy_news(limit=16, per_feed_limit=5, exclude_titles=headline_list)
     sports_news = fetch_nhk_sports_news(limit=8, exclude_titles=headline_list)
     trends = fetch_sns_trends(limit=8)
 
@@ -1109,14 +1291,16 @@ def main():
         slot=schedule_info["slot"],
         target_date=schedule_info["target_date"],
         sports_news=sports_news,
+        economy_news=economy_news,
     )
-    sns_trend, lines, sports_articles = generate_script(
+    sns_trend, lines, sports_articles, economy_articles = generate_script(
         client,
         prompt,
         args.mode,
         args.batch_timeout,
         args.batch_poll,
         has_sports_source=bool(sports_news),
+        has_economy_source=bool(economy_news),
     )
     make_audio(
         client,
@@ -1137,6 +1321,7 @@ def main():
         "slot": schedule_info["slot"],
         "weather": weather_info,
         "headlines": headline_list,
+        "economy": economy_articles,
         "sports": sports_articles,
         "holidays": get_jp_holidays_for_years(target_date.year, target_date.year + 1),
         "sns_trend": {

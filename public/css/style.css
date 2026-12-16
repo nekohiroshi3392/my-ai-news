@@ -103,6 +103,11 @@ html, body {
   --bg-bottom: #091526;
 }
 
+#app.scene-economy {
+  --bg-top: #2c1e0b;
+  --bg-bottom: #0b1120;
+}
+
 #app.scene-sports {
   --bg-top: #063b2d;
   --bg-bottom: #07131a;
@@ -181,6 +186,11 @@ html, body {
   color: #e0f2fe;
   border-color: rgba(56, 189, 248, 0.45);
   font-weight: 600;
+}
+
+#app.scene-economy .corner-pill {
+  color: #fef3c7;
+  border-color: rgba(245, 158, 11, 0.55);
 }
 
 #app.scene-sports .corner-pill {
@@ -281,6 +291,7 @@ html, body {
 #app.scene-time_signal #idle-panel,
 #app.scene-studio #topic-panel,
 #app.scene-discussion #topic-panel,
+#app.scene-economy #economy-panel,
 #app.scene-sports #sports-panel,
 #app.scene-weather_map #weather-panel,
 #app.scene-sns_trend #sns-panel {
@@ -479,6 +490,103 @@ html, body {
   color: #e2e8f0;
 }
 
+/* Economy & Tech News Panel */
+#economy-panel {
+  border-color: rgba(245, 158, 11, 0.48);
+}
+
+.economy-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.economy-eyebrow {
+  margin-bottom: 0;
+  color: #fbbf24;
+}
+
+.economy-counter {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #fde68a;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(120, 53, 15, 0.72);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+}
+
+.economy-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.economy-category-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #d97706, #b45309);
+  color: #fffbeb;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.economy-title {
+  margin: 0 0 10px 0;
+  font-size: clamp(17px, 2.15vw, 24px);
+  font-weight: 800;
+  line-height: 1.32;
+  color: #fefce8;
+}
+
+.economy-summary {
+  margin: 0 0 14px 0;
+  font-size: clamp(13px, 1.5vw, 16px);
+  line-height: 1.55;
+  color: var(--text-sub);
+}
+
+.economy-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.economy-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.economy-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.38);
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+.economy-dot.active {
+  width: 20px;
+  background: #fbbf24;
+}
+
+.economy-source-tag {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(51, 65, 85, 0.8);
+  font-size: 12px;
+  color: #e2e8f0;
+}
+
 /* Sports News Panel */
 #sports-panel {
   border-color: rgba(52, 211, 153, 0.48);
@@ -624,6 +732,7 @@ html, body {
 
 #app.scene-idle #studio-scene-tint { background: rgba(7, 11, 20, 0.34); }
 #app.scene-time_signal #studio-scene-tint { background: rgba(14, 116, 144, 0.16); }
+#app.scene-economy #studio-scene-tint { background: rgba(217, 119, 6, 0.14); }
 #app.scene-sports #studio-scene-tint { background: rgba(5, 150, 105, 0.18); }
 #app.scene-weather_map #studio-scene-tint { background: rgba(3, 105, 161, 0.24); }
 #app.scene-sns_trend #studio-scene-tint { background: rgba(88, 28, 135, 0.16); }
@@ -856,6 +965,7 @@ html, body {
 
 #app.scene-studio #studio-desk,
 #app.scene-discussion #studio-desk,
+#app.scene-economy #studio-desk,
 #app.scene-sports #studio-desk {
   opacity: 1;
 }

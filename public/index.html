@@ -71,6 +71,23 @@
         </ul>
       </section>
 
+      <!-- Economy & Tech News Panel -->
+      <section id="economy-panel" class="info-panel" aria-label="経済・テックニュース">
+        <div class="economy-header-row">
+          <div class="panel-eyebrow economy-eyebrow">ECONOMY &amp; TECH</div>
+          <span id="economy-counter" class="economy-counter">1 / 3</span>
+        </div>
+        <div class="economy-badges">
+          <span id="economy-category" class="economy-category-badge">AI・テック</span>
+        </div>
+        <h2 id="economy-title" class="economy-title">経済・テックニュースを読み込み中...</h2>
+        <p id="economy-summary" class="economy-summary">AI・ロボット・ガジェットの最新トピックをお届けします。</p>
+        <div class="economy-footer">
+          <div id="economy-dots" class="economy-dots" aria-hidden="true"></div>
+          <span id="economy-source" class="economy-source-tag">ITmedia AI+</span>
+        </div>
+      </section>
+
       <!-- Sports News Panel -->
       <section id="sports-panel" class="info-panel" aria-label="スポーツニュース">
         <div class="sports-header-row">
@@ -163,7 +180,7 @@
         <button id="closeDemoBtn" type="button" class="btn-icon-sm" aria-label="閉じる">✕</button>
       </div>
       <div class="drawer-section">
-        <button id="demoPlayBtn" type="button" class="btn-accent full-width">▶ 全6シーン デモ番組を再生</button>
+        <button id="demoPlayBtn" type="button" class="btn-accent full-width">▶ 全7シーン デモ番組を再生</button>
         <button id="demoStopBtn" type="button" class="btn-secondary full-width">■ 停止して待機へ戻る</button>
       </div>
       <div class="drawer-section">
@@ -172,6 +189,7 @@
           <button type="button" data-test-scene="idle">idle</button>
           <button type="button" data-test-scene="studio">studio</button>
           <button type="button" data-test-scene="discussion">discussion</button>
+          <button type="button" data-test-scene="economy">economy</button>
           <button type="button" data-test-scene="sports">sports</button>
           <button type="button" data-test-scene="weather_map">weather</button>
           <button type="button" data-test-scene="sns_trend">sns_trend</button>
