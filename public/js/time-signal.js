@@ -1,4 +1,4 @@
-export const SCHEDULED_HOURS = [1, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
+export const SCHEDULED_HOURS = [1, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23];
 
 const LAST_TIME_SIGNAL_KEY = "lastTimeSignalKey";
 const DEFAULT_NEWS_GUARD_WINDOW_MS = 5 * 60 * 1000;
@@ -33,7 +33,7 @@ export function isWeekendOrHoliday(date, holidaySet = new Set()) {
 
 export function isNewsBroadcastHour(date, holidaySet = new Set()) {
   const hour = date.getHours();
-  if (hour === 0) return true;
+  if (hour === 0 || hour === 21) return true;
   const holidayOrWeekend = isWeekendOrHoliday(date, holidaySet);
   if (hour === 8 && !holidayOrWeekend) return true;
   if (hour === 12 && holidayOrWeekend) return true;

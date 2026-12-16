@@ -18,8 +18,8 @@ function makeLocalDate(year, month, day, hour, minute = 0, second = 0) {
   return new Date(year, month - 1, day, hour, minute, second, 0);
 }
 
-test("SCHEDULED_HOURS matches the 15 non-news scheduled hours", () => {
-  assert.deepEqual(SCHEDULED_HOURS, [1, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+test("SCHEDULED_HOURS matches the 14 non-news scheduled hours", () => {
+  assert.deepEqual(SCHEDULED_HOURS, [1, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23]);
 });
 
 test("formatTimeAnnouncementText formats 12-hour Japanese announcements", () => {
@@ -33,7 +33,7 @@ test("formatTimeAnnouncementText formats 12-hour Japanese announcements", () => 
   assert.equal(formatTimeAnnouncementText(23), "午後11時をお知らせします。");
 });
 
-test("Weekday schedule (Monday 2026-05-11): only 1, 20, 21, 22, 23 trigger", () => {
+test("Weekday schedule (Monday 2026-05-11): only 1, 20, 22, 23 trigger", () => {
   const holidays = new Set(["2026-05-04"]);
   const activeHours = [];
   for (let h = 0; h < 24; h++) {
@@ -42,13 +42,14 @@ test("Weekday schedule (Monday 2026-05-11): only 1, 20, 21, 22, 23 trigger", () 
       activeHours.push(h);
     }
   }
-  assert.deepEqual(activeHours, [1, 20, 21, 22, 23]);
+  assert.deepEqual(activeHours, [1, 20, 22, 23]);
   assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, 11, 0), holidays), true);
   assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, 11, 8), holidays), true);
   assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, 11, 12), holidays), false);
+  assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, 11, 21), holidays), true);
 });
 
-test("Weekend schedule (Saturday 2026-05-09 & Sunday 2026-05-10): 9-11, 13-23, 1 trigger", () => {
+test("Weekend schedule (Saturday 2026-05-09 & Sunday 2026-05-10): 9-11, 13-20, 22-23, 1 trigger", () => {
   const holidays = new Set();
   for (const day of [9, 10]) {
     const activeHours = [];
@@ -62,6 +63,7 @@ test("Weekend schedule (Saturday 2026-05-09 & Sunday 2026-05-10): 9-11, 13-23, 1
     assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, day, 0), holidays), true);
     assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, day, 8), holidays), false);
     assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, day, 12), holidays), true);
+    assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, day, 21), holidays), true);
   }
 });
 
@@ -78,6 +80,7 @@ test("Weekday national holiday (Monday 2026-05-04 Greenery Day) uses weekend/hol
   assert.deepEqual(activeHours, SCHEDULED_HOURS);
   assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, 4, 8), holidays), false);
   assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, 4, 12), holidays), true);
+  assert.equal(isNewsBroadcastHour(makeLocalDate(2026, 5, 4, 21), holidays), true);
 });
 
 test("hasPendingNewsNear skips time signal when unplayed news is within +-5 minutes", () => {
@@ -133,6 +136,7 @@ test("TimeSignalManager.shouldTriggerNow enforces grace window, playback guard, 
   mgr2.markPlayed(monday20);
   assert.equal(mgr2.shouldTriggerNow(monday20), false);
 
-  // Next hour (21:00) triggers again
-  assert.equal(mgr2.shouldTriggerNow(makeLocalDate(2026, 5, 11, 21, 0, 0)), true);
+  // 21:00 is a daily news broadcast hour; 22:00 triggers again
+  assert.equal(mgr2.shouldTriggerNow(makeLocalDate(2026, 5, 11, 21, 0, 0)), false);
+  assert.equal(mgr2.shouldTriggerNow(makeLocalDate(2026, 5, 11, 22, 0, 0)), true);
 });

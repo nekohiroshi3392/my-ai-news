@@ -56,7 +56,7 @@
         <div id="idle-weather-card" class="idle-weather-mini">
           <span id="idle-weather-icon" class="weather-emoji">☀️</span>
           <div>
-            <div class="idle-weather-city">高松市の天気</div>
+            <div id="idle-weather-city" class="idle-weather-city">高松市の天気</div>
             <div id="idle-weather-summary" class="idle-weather-text">天気データを取得中...</div>
           </div>
         </div>
@@ -109,7 +109,7 @@
       <!-- Weather Panel -->
       <section id="weather-panel" class="info-panel" aria-label="高松市の天気予報">
         <div class="panel-eyebrow">WEATHER FORECAST</div>
-        <h2 class="panel-heading">高松市 今日の天気</h2>
+        <h2 id="weather-heading" class="panel-heading">高松市 今日の天気</h2>
         <div class="weather-hero">
           <span id="weather-icon" class="weather-hero-icon">☀️</span>
           <div id="weather-text" class="weather-hero-text">快晴</div>
@@ -210,7 +210,6 @@
             <option value="18">午後6時</option>
             <option value="19">午後7時</option>
             <option value="20" selected>午後8時</option>
-            <option value="21">午後9時</option>
             <option value="22">午後10時</option>
             <option value="23">午後11時</option>
             <option value="1">午前1時</option>

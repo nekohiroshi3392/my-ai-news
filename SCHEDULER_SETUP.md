@@ -19,11 +19,11 @@ GitHub Actions の `schedule`（cron）は混雑時に数時間〜十数時間�
 
 ---
 
-## 手順 2: cron-job.org で 3 つのジョブを登録
+## 手順 2: cron-job.org で 4 つのジョブを登録
 
-[cron-job.org](https://cron-job.org/) にログインし、**Create cronjob** から以下 3 件を作成します。
+[cron-job.org](https://cron-job.org/) にログインし、**Create cronjob** から以下 4 件を作成します。
 
-### 共通設定（3 ジョブすべて同じ）
+### 共通設定（4 ジョブすべて同じ）
 
 - **URL**:
   ```text
@@ -71,6 +71,15 @@ GitHub Actions の `schedule`（cron）は混雑時に数時間〜十数時間�
   ```
   > ※ 平日と重なる祝日に対応するため毎日指定とし、非祝日の平日は `generate.py` が自動スキップします。
 
+### ジョブ 4: 毎日夜 21:00 JST 放送用（毎日 20:45 JST 起動）
+
+- **Title**: `my-ai-news night (20:45 JST)`
+- **Schedule**: 毎日 `20:45`（Custom: 分 `45` / 時 `20` / 日 `*` / 月 `*` / 曜日 `*`）
+- **Request body**:
+  ```json
+  {"ref":"main","inputs":{"slot":"night","scheduled":"true"}}
+  ```
+
 ---
 
 ## 手順 3: 動作確認
@@ -84,5 +93,5 @@ GitHub Actions の `schedule`（cron）は混雑時に数時間〜十数時間�
 
 ## 注意事項
 
-- **PAT の有効期限更新**: 設定した期限が切れると API が `401 Unauthorized` になり起動しなくなります。期限前に新しいトークンを発行し、3 ジョブの `Authorization` ヘッダーを更新してください。
+- **PAT の有効期限更新**: 設定した期限が切れると API が `401 Unauthorized` になり起動しなくなります。期限前に新しいトークンを発行し、4 ジョブの `Authorization` ヘッダーを更新してください。
 - **リポジトリ非公開化やワークフロー名変更時**: ワークフローファイル名を変更した場合は URL 末尾の `daily-news.yaml` も合わせて更新してください。

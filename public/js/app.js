@@ -217,7 +217,7 @@ async function fetchNews() {
 
 function hydrateProgramMeta(data) {
   if (!data) return;
-  if (data.weather) stage.updateWeather(data.weather);
+  if (data.weather) stage.updateWeather(data.weather, data.slot ?? null);
   if (data.headlines) stage.updateHeadlines(data.headlines);
   stage.updateEconomy(data.economy || []);
   stage.updateSports(data.sports || []);

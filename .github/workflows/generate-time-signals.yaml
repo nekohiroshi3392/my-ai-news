@@ -12,7 +12,7 @@ on:
           - batch
           - realtime
       hours:
-        description: 'Target hours (scheduled: 15 hours, all: 24 hours)'
+        description: 'Target hours (scheduled: 14 hours, all: 24 hours)'
         required: false
         default: 'scheduled'
         type: choice

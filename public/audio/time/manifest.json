@@ -50,10 +50,6 @@
       "audio": "audio/time/20.wav",
       "text": "午後8時をお知らせします。"
     },
-    "21": {
-      "audio": "audio/time/21.wav",
-      "text": "午後9時をお知らせします。"
-    },
     "22": {
       "audio": "audio/time/22.wav",
       "text": "午後10時をお知らせします。"
