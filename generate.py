@@ -20,11 +20,12 @@ JST = timezone(timedelta(hours=9))
 WEEKDAYS_JA = ["月", "火", "水", "木", "金", "土", "日"]
 
 OUT_DIR = "public/data"
+WEATHER_PAST_DAYS = 1
 WEATHER_URL = (
     "https://api.open-meteo.com/v1/forecast"
     "?latitude=34.3401&longitude=134.0434"
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-    "&timezone=Asia%2FTokyo&forecast_days=2"
+    f"&timezone=Asia%2FTokyo&past_days={WEATHER_PAST_DAYS}&forecast_days=2"
 )
 NHK_RSS_URL = "https://www.nhk.or.jp/rss/news/cat0.xml"
 NHK_SPORTS_RSS_URL = "https://www.nhk.or.jp/rss/news/cat7.xml"
@@ -325,18 +326,66 @@ def resolve_schedule(now_jst=None, event_name="", triggered_cron="", forced_slot
     }
 
 
-def fetch_weather(day_offset=0):
-    with urllib.request.urlopen(WEATHER_URL, timeout=15) as res:
-        w_data = json.loads(res.read().decode("utf-8"))["daily"]
-    idx = min(max(0, day_offset), len(w_data["weather_code"]) - 1)
-    w_text, w_icon = code_to_weather(w_data["weather_code"][idx])
+def _extract_weather_entry(w_data, idx, default_rain=0):
+    codes = w_data.get("weather_code") or []
+    max_temps = w_data.get("temperature_2m_max") or []
+    min_temps = w_data.get("temperature_2m_min") or []
+    rains = w_data.get("precipitation_probability_max") or []
+
+    if idx is None or idx < 0:
+        return None
+    if idx >= len(codes) or idx >= len(max_temps) or idx >= len(min_temps):
+        return None
+
+    code = codes[idx]
+    max_t = max_temps[idx]
+    min_t = min_temps[idx]
+    if code is None or max_t is None or min_t is None:
+        return None
+
+    rain = rains[idx] if idx < len(rains) and rains[idx] is not None else default_rain
+    w_text, w_icon = code_to_weather(code)
     return {
         "text": w_text,
         "icon": w_icon,
-        "max": round(w_data["temperature_2m_max"][idx]),
-        "min": round(w_data["temperature_2m_min"][idx]),
-        "rain": w_data["precipitation_probability_max"][idx],
+        "max": round(max_t),
+        "min": round(min_t),
+        "rain": rain,
     }
+
+
+def fetch_weather(day_offset=0, target_date=None, include_previous=False):
+    with urllib.request.urlopen(WEATHER_URL, timeout=15) as res:
+        w_data = json.loads(res.read().decode("utf-8"))["daily"]
+
+    codes = w_data.get("weather_code") or []
+    times = w_data.get("time") or []
+
+    if target_date is not None and target_date.isoformat() in times:
+        idx = times.index(target_date.isoformat())
+    else:
+        past_offset = WEATHER_PAST_DAYS if len(codes) > WEATHER_PAST_DAYS + 1 else 0
+        idx = min(max(0, past_offset + day_offset), len(codes) - 1) if codes else -1
+
+    current = _extract_weather_entry(w_data, idx, default_rain=0)
+    if current is None:
+        raise RuntimeError(f"Weather data missing for index {idx}")
+
+    if not include_previous:
+        return current
+
+    prev_idx = None
+    if target_date is not None:
+        prev_date_str = (target_date - timedelta(days=1)).isoformat()
+        if prev_date_str in times:
+            prev_idx = times.index(prev_date_str)
+        elif idx > 0:
+            prev_idx = idx - 1
+    elif idx > 0:
+        prev_idx = idx - 1
+
+    previous = _extract_weather_entry(w_data, prev_idx, default_rain=None) if prev_idx is not None else None
+    return current, previous
 
 
 def _clean_rss_text(text):
@@ -503,6 +552,7 @@ def build_prompt(
     target_date=None,
     sports_news=None,
     economy_news=None,
+    previous_weather_info=None,
 ):
     target_date = target_date or datetime.now(JST).date()
     weekday_str = WEEKDAYS_JA[target_date.weekday()]
@@ -576,6 +626,48 @@ def build_prompt(
         sports_flow_guide = """4. 【スポーツニュースコーナー（今回は省略）】
    - スポーツニュース候補が取得できなかったため、出力JSONの "sports" は空配列 [] とし、scene: "sports" のセリフは出力しないこと。"""
 
+    has_prev_weather = (
+        isinstance(previous_weather_info, dict)
+        and previous_weather_info.get("text") is not None
+        and previous_weather_info.get("max") is not None
+        and previous_weather_info.get("min") is not None
+    )
+
+    if slot == "midnight":
+        if has_prev_weather:
+            prev_date = target_date - timedelta(days=1)
+            prev_rain = previous_weather_info.get("rain")
+            prev_rain_part = f", 降水確率={prev_rain}%" if prev_rain is not None else ""
+            weather_block = (
+                f"これから迎える1日（{target_date.month}月{target_date.day}日）の天気予報:\n"
+                f"天気={weather_info['text']}, 最高気温={weather_info['max']}℃, "
+                f"最低気温={weather_info['min']}℃, 降水確率={weather_info['rain']}%\n"
+                f"先ほど終えた1日（{prev_date.month}月{prev_date.day}日）の天気（振り返り用）:\n"
+                f"天気={previous_weather_info['text']}, 最高気温={previous_weather_info['max']}℃, "
+                f"最低気温={previous_weather_info['min']}℃{prev_rain_part}"
+            )
+            weather_flow_guide = """5. casterからお天気コーナーへバトンタッチし、weatherがこれから迎える1日（日付が変わって今日）の天気と服装アドバイスを伝える（scene: "weather_map"）。
+   - さらにweatherのお天気コーナーの最後に、下記の「先ほど終えた1日の天気（振り返り用）」を踏まえて**1日の天気を振り返りながら、お天気お姉さんらしいほっこりした話題のコメント**（日差し・雨・冷え込みなどを振り返って視聴者を優しく労いつつ、温かい飲み物・お風呂・お布団・季節のちょっとした楽しみなど心が和むひとこと）を1〜2文で親しみやすく添えてコーナーを締める（セリフは「天気と服装」と「振り返りコメント」の2セリフに分けても可）。
+   - ※ 深夜0時の放送では**日付にまつわるトリビア（今日は何の日・記念日・祝日・歳時記の豆知識）は話さないこと**（朝8時・昼12時の放送と内容が重複しないようにするため）。また、記載のない天候や気温を捏造しないこと。"""
+        else:
+            weather_block = (
+                "今日の天気:\n"
+                f"天気={weather_info['text']}, 最高気温={weather_info['max']}℃, "
+                f"最低気温={weather_info['min']}℃, 降水確率={weather_info['rain']}%"
+            )
+            weather_flow_guide = """5. casterからお天気コーナーへバトンタッチし、weatherがこれから迎える1日（日付が変わって今日）の天気と服装アドバイスを伝える（scene: "weather_map"）。
+   - さらにweatherのお天気コーナーの最後に、**1日の天気や気温・季節感を振り返りながら、お天気お姉さんらしいほっこりした話題のコメント**（視聴者を優しく労いつつ、温かい飲み物・お風呂・お布団・季節のちょっとした楽しみなど心が和むひとこと）を1〜2文で親しみやすく添えてコーナーを締める（セリフは「天気と服装」と「振り返りコメント」の2セリフに分けても可）。
+   - ※ 深夜0時の放送では**日付にまつわるトリビア（今日は何の日・記念日・祝日・歳時記の豆知識）は話さないこと**（朝8時・昼12時の放送と内容が重複しないようにするため）。また、記載のない天候や気温を断定・捏造しないこと。"""
+    else:
+        weather_block = (
+            "今日の天気:\n"
+            f"天気={weather_info['text']}, 最高気温={weather_info['max']}℃, "
+            f"最低気温={weather_info['min']}℃, 降水確率={weather_info['rain']}%"
+        )
+        weather_flow_guide = f"""5. casterからお天気コーナーへバトンタッチし、weatherが今日の天気と服装アドバイスを伝える（scene: "weather_map"）。
+   - さらにweatherのお天気コーナーの最後に、**今日の天気（天候・気温・季節感など）または今日の日付（{target_date.month}月{target_date.day}日・祝日や広く知られた記念日・歳時記）にまつわる短いトリビア（豆知識）**を1〜2文で親しみやすく紹介してコーナーを締める（セリフは「天気と服装」と「トリビア」の2セリフに分けても可）。
+   - ※ 存在があいまいなマイナー記念日は捏造せず、広く知られた記念日・祝日・季節や天気の確かな豆知識を選ぶこと。"""
+
     if trends:
         trend_lines = []
         for t in trends:
@@ -600,9 +692,7 @@ def build_prompt(
 2. 3件の総合ニュースを順番に紹介。各ニュースをcasterが読み上げた直後に、casterとcommentatorで2往復程度の短い討論・意見交換を行う（討論中は scene: "discussion"）。
 {economy_flow_guide}
 {sports_flow_guide}
-5. casterからお天気コーナーへバトンタッチし、weatherが今日の天気と服装アドバイスを伝える（scene: "weather_map"）。
-   - さらにweatherのお天気コーナーの最後に、**今日の天気（天候・気温・季節感など）または今日の日付（{target_date.month}月{target_date.day}日・祝日や広く知られた記念日・歳時記）にまつわる短いトリビア（豆知識）**を1〜2文で親しみやすく紹介してコーナーを締める（セリフは「天気と服装」と「トリビア」の2セリフに分けても可）。
-   - ※ 存在があいまいなマイナー記念日は捏造せず、広く知られた記念日・祝日・季節や天気の確かな豆知識を選ぶこと。
+{weather_flow_guide}
 6. 【SNSトレンド＆番組の締め（scene: "sns_trend"）】
    - casterが1人で、下記の「SNSトレンド候補」から直前の総合ニュース3件・経済・テックニュースおよびスポーツニュースと重複せず、締めにふさわしい明るめ・興味深い話題を1つ選んで紹介する（暗い事件・事故は避ける）。
    - トピックの簡単な紹介と、caster自身のちょっとした感想を述べ、そのまま{closing_guide}。
@@ -648,8 +738,7 @@ def build_prompt(
 スポーツニュース候補（NHKスポーツ）:
 {sports_block}
 
-今日の天気:
-天気={weather_info['text']}, 最高気温={weather_info['max']}℃, 最低気温={weather_info['min']}℃, 降水確率={weather_info['rain']}%
+{weather_block}
 
 SNSトレンド候補（Google Trends JP）:
 {trends_block}
@@ -1271,7 +1360,11 @@ def main():
         f"[INFO] mode={args.mode}, tts_provider={args.tts_provider}, script_model={SCRIPT_MODEL}, "
         f"tts_model={TTS_MODEL}, tts_interval={args.tts_interval}s"
     )
-    weather_info = fetch_weather(day_offset=schedule_info["day_offset"])
+    weather_info, previous_weather_info = fetch_weather(
+        day_offset=schedule_info["day_offset"],
+        target_date=schedule_info["target_date"],
+        include_previous=True,
+    )
     headline_list = fetch_nhk_headlines(limit=3)
     economy_news = fetch_economy_news(limit=16, per_feed_limit=5, exclude_titles=headline_list)
     sports_news = fetch_nhk_sports_news(limit=8, exclude_titles=headline_list)
@@ -1292,6 +1385,7 @@ def main():
         target_date=schedule_info["target_date"],
         sports_news=sports_news,
         economy_news=economy_news,
+        previous_weather_info=previous_weather_info,
     )
     sns_trend, lines, sports_articles, economy_articles = generate_script(
         client,
