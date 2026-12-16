@@ -81,6 +81,8 @@ export class CharacterView {
     this.blinkTimer = null;
     this.nodTimer = null;
     this.softTransitionTimer = null;
+    this.paused = false;
+    this._blinkGen = 0;
 
     this._buildDom();
     this._scheduleNextBlink();
@@ -485,30 +487,62 @@ export class CharacterView {
   }
 
   _scheduleNextBlink() {
+    if (this.paused) return;
+    if (this.blinkTimer !== null) {
+      clearTimeout(this.blinkTimer);
+      this.blinkTimer = null;
+    }
+    const gen = this._blinkGen;
     const delay = 2800 + Math.random() * 2700;
     this.blinkTimer = setTimeout(() => {
+      this.blinkTimer = null;
+      if (this.paused || gen !== this._blinkGen) return;
       this.triggerBlink(Math.random() < 0.15);
       this._scheduleNextBlink();
     }, delay);
   }
 
   triggerBlink(doubleBlink = false) {
+    if (this.paused) return;
+    const gen = this._blinkGen;
     this.isBlinking = true;
     this._render();
     setTimeout(() => {
+      if (gen !== this._blinkGen) return;
       this.isBlinking = false;
       this._render();
-      if (doubleBlink) {
+      if (doubleBlink && !this.paused) {
         setTimeout(() => {
+          if (this.paused || gen !== this._blinkGen) return;
           this.isBlinking = true;
           this._render();
           setTimeout(() => {
+            if (gen !== this._blinkGen) return;
             this.isBlinking = false;
             this._render();
           }, 115);
         }, 110);
       }
     }, 130);
+  }
+
+  setPaused(paused) {
+    const next = Boolean(paused);
+    if (this.paused === next) return;
+    this.paused = next;
+    this._blinkGen++;
+    if (next) {
+      if (this.blinkTimer !== null) {
+        clearTimeout(this.blinkTimer);
+        this.blinkTimer = null;
+      }
+      if (this.isBlinking) {
+        this.isBlinking = false;
+        this._render();
+      }
+    } else {
+      this._scheduleNextBlink();
+    }
   }
 
   triggerNod() {

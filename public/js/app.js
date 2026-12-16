@@ -1,4 +1,5 @@
 import { AudioLipSyncEngine } from "./lip-sync.js";
+import { ScreenSleepManager, getNextSleepSummary } from "./screen-sleep.js";
 import { BroadcastStage } from "./stage.js";
 import { SCHEDULED_HOURS, TimeSignalManager } from "./time-signal.js";
 
@@ -185,6 +186,9 @@ const DEMO_PROGRAM = {
 const stage = new BroadcastStage();
 const lipSync = new AudioLipSyncEngine();
 const timeSignal = new TimeSignalManager();
+const screenSleep = new ScreenSleepManager();
+
+const SLEEP_WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
 let isPlaying = false;
 let latestProgramData = null;
@@ -192,6 +196,8 @@ let manualMouthState = null;
 let scheduledTimerId = null;
 let demoEconomyPreviewIdx = 0;
 let demoSportsPreviewIdx = 0;
+let sleepClockTimerId = null;
+let lastBurnInShiftBucket = -1;
 
 const playBtn = document.getElementById("playBtn");
 const bannerEl = document.getElementById("autoplay-banner");
@@ -209,6 +215,144 @@ const testTimeSignalHour = document.getElementById("testTimeSignalHour");
 const testTimeSignalBtn = document.getElementById("testTimeSignalBtn");
 const casterSlotEl = document.getElementById("slot-caster");
 
+const sleepNowBtn = document.getElementById("sleepNowBtn");
+const sleepStatusPillEl = document.getElementById("sleep-status-pill");
+const sleepOverlayEl = document.getElementById("sleep-overlay");
+const sleepClockContentEl = document.getElementById("sleep-clock-content");
+const sleepClockTimeEl = document.getElementById("sleep-clock-time");
+const sleepClockDateEl = document.getElementById("sleep-clock-date");
+const sleepClockMetaEl = document.getElementById("sleep-clock-meta");
+const sleepStatusTextEl = document.getElementById("sleepStatusText");
+const sleepEnabledToggle = document.getElementById("sleepEnabledToggle");
+const sleepSkipAwayToggle = document.getElementById("sleepSkipAwayToggle");
+const sleepDisplayModeEl = document.getElementById("sleepDisplayMode");
+const sleepNightEnabledEl = document.getElementById("sleepNightEnabled");
+const sleepNightStartEl = document.getElementById("sleepNightStart");
+const sleepNightEndEl = document.getElementById("sleepNightEnd");
+const sleepAwayEnabledEl = document.getElementById("sleepAwayEnabled");
+const sleepAwayStartEl = document.getElementById("sleepAwayStart");
+const sleepAwayEndEl = document.getElementById("sleepAwayEnd");
+const sleepTestBtn = document.getElementById("sleepTestBtn");
+const sleepResetBtn = document.getElementById("sleepResetBtn");
+
+function updateSleepClockDisplay(state) {
+  if (!sleepClockTimeEl || !sleepClockDateEl || !sleepClockMetaEl) return;
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const dd = String(now.getDate()).padStart(2, "0");
+  const w = SLEEP_WEEKDAYS[now.getDay()];
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mi = String(now.getMinutes()).padStart(2, "0");
+  const nextTimeText = `${hh}:${mi}`;
+  const nextDateText = `${yyyy}/${mm}/${dd} (${w})`;
+
+  if (sleepClockTimeEl.textContent !== nextTimeText) {
+    sleepClockTimeEl.textContent = nextTimeText;
+  }
+  if (sleepClockDateEl.textContent !== nextDateText) {
+    sleepClockDateEl.textContent = nextDateText;
+  }
+
+  let metaText = "タップで点灯";
+  if (state?.reason === "night" && state.endTime) {
+    metaText = `おやすみ中 ・ ${state.endTime} 復帰`;
+  } else if (state?.reason === "away" && state.endTime) {
+    metaText = `留守モード ・ ${state.endTime} 復帰`;
+  } else if (state?.reason === "manual") {
+    metaText = state.endTime ? `手動スリープ ・ ${state.endTime} 復帰` : "手動スリープ ・ タップで点灯";
+  }
+  if (sleepClockMetaEl.textContent !== metaText) {
+    sleepClockMetaEl.textContent = metaText;
+  }
+
+  if (sleepClockContentEl) {
+    const bucket = Math.floor((now.getHours() * 60 + now.getMinutes()) / 5);
+    if (bucket !== lastBurnInShiftBucket) {
+      lastBurnInShiftBucket = bucket;
+      const dx = ((bucket * 7) % 25) - 12;
+      const dy = ((bucket * 11) % 25) - 12;
+      sleepClockContentEl.style.transform = `translate(${dx}px, ${dy}px)`;
+    }
+  }
+}
+
+function stopSleepClockTimer() {
+  if (sleepClockTimerId !== null) {
+    clearInterval(sleepClockTimerId);
+    sleepClockTimerId = null;
+  }
+}
+
+function syncSleepSettingsInputs() {
+  const cfg = screenSleep.getConfig();
+  if (sleepEnabledToggle) sleepEnabledToggle.checked = cfg.enabled;
+  if (sleepSkipAwayToggle) sleepSkipAwayToggle.checked = screenSleep.isSkipAwayToday();
+  if (sleepDisplayModeEl) sleepDisplayModeEl.value = cfg.displayMode;
+  if (sleepNightEnabledEl) sleepNightEnabledEl.checked = cfg.night.enabled;
+  if (sleepNightStartEl) sleepNightStartEl.value = cfg.night.start;
+  if (sleepNightEndEl) sleepNightEndEl.value = cfg.night.end;
+  if (sleepAwayEnabledEl) sleepAwayEnabledEl.checked = cfg.weekdayAway.enabled;
+  if (sleepAwayStartEl) sleepAwayStartEl.value = cfg.weekdayAway.start;
+  if (sleepAwayEndEl) sleepAwayEndEl.value = cfg.weekdayAway.end;
+}
+
+function updateSleepStatusIndicators(state) {
+  const now = new Date();
+  const cfg = screenSleep.getConfig();
+  if (sleepStatusTextEl) {
+    const summary = getNextSleepSummary(
+      now,
+      cfg,
+      screenSleep.holidays,
+      screenSleep.skipAwayDate
+    );
+    const bridgeLabel = state?.fullyBridgeAvailable ? " / Fully輝度連携" : "";
+    sleepStatusTextEl.textContent = `${summary}${bridgeLabel}`;
+  }
+
+  if (sleepStatusPillEl) {
+    if (state?.wakeReason === "tap_wake" && state.tempWakeRemainingMs > 0) {
+      const mins = Math.max(1, Math.ceil(state.tempWakeRemainingMs / 60000));
+      sleepStatusPillEl.textContent = `一時点灯 残り${mins}分`;
+      sleepStatusPillEl.classList.remove("hidden");
+    } else if (state?.skipAwayToday) {
+      sleepStatusPillEl.textContent = "在宅モード";
+      sleepStatusPillEl.classList.remove("hidden");
+    } else {
+      sleepStatusPillEl.classList.add("hidden");
+    }
+  }
+}
+
+function applySleepUi(state) {
+  if (!state) return;
+  stage.setSleeping(state.shouldSleep);
+  syncSleepSettingsInputs();
+  updateSleepStatusIndicators(state);
+
+  if (!sleepOverlayEl) return;
+
+  if (state.shouldSleep) {
+    demoDrawer.classList.add("hidden");
+    sleepOverlayEl.classList.remove("hidden", "mode-black", "mode-dim-clock");
+    if (state.displayMode === "dim_clock") {
+      sleepOverlayEl.classList.add("mode-dim-clock");
+      updateSleepClockDisplay(state);
+      stopSleepClockTimer();
+      sleepClockTimerId = setInterval(() => {
+        updateSleepClockDisplay(screenSleep._lastState || state);
+      }, 15 * 1000);
+    } else {
+      sleepOverlayEl.classList.add("mode-black");
+      stopSleepClockTimer();
+    }
+  } else {
+    stopSleepClockTimer();
+    sleepOverlayEl.classList.add("hidden");
+  }
+}
+
 async function fetchNews() {
   const res = await fetch(`data/script.json?t=${Date.now()}`);
   if (!res.ok) return null;
@@ -222,7 +366,10 @@ function hydrateProgramMeta(data) {
   stage.updateEconomy(data.economy || []);
   stage.updateSports(data.sports || []);
   if (data.sns_trend) stage.updateSnsTrend(data.sns_trend);
-  if (Array.isArray(data.holidays)) timeSignal.updateHolidays(data.holidays);
+  if (Array.isArray(data.holidays)) {
+    timeSignal.updateHolidays(data.holidays);
+    screenSleep.updateHolidays(data.holidays);
+  }
 }
 
 async function playProgram(data, { isDemo = false } = {}) {
@@ -231,7 +378,7 @@ async function playProgram(data, { isDemo = false } = {}) {
   bannerEl.classList.add("hidden");
 
   for (let i = 0; i < lines.length; i++) {
-    if (!isPlaying) return false;
+    if (!isPlaying) return "stopped";
     const line = lines[i];
     const speaker = line.speaker || "caster";
     stage.presentLine(line, i, lines.length);
@@ -252,16 +399,16 @@ async function playProgram(data, { isDemo = false } = {}) {
       bannerEl.classList.remove("hidden");
       stage.telopEl.textContent =
         "自動再生がブロックされました。右上の「▶ ニュースを再生」を押してください";
-      return false; // 再生済みにしない
+      return "blocked"; // 再生済みにしない
     }
     if (result === "stopped") {
-      return false;
+      return "stopped";
     }
   }
 
   stage.clearSpeaking();
   stage.setIdle(data?.weather, data?.headlines);
-  return true;
+  return "completed";
 }
 
 async function checkNews(force = false) {
@@ -272,6 +419,7 @@ async function checkNews(force = false) {
 
     latestProgramData = data;
     hydrateProgramMeta(data);
+    screenSleep.evaluateNow();
 
     const lastPlayed = localStorage.getItem("lastNewsId");
     if (!force && data.id === lastPlayed) return;
@@ -291,11 +439,21 @@ async function checkNews(force = false) {
     clearTimeout(scheduledTimerId);
     scheduledTimerId = null;
     isPlaying = true;
-    const completed = await playProgram(data, { isDemo: false });
-    if (completed) {
-      localStorage.setItem("lastNewsId", data.id);
+    screenSleep.notifyPlaybackStart();
+    let outcome = "stopped";
+    try {
+      outcome = await playProgram(data, { isDemo: false });
+      if (outcome === "completed") {
+        localStorage.setItem("lastNewsId", data.id);
+      }
+    } finally {
+      isPlaying = false;
+      if (outcome === "blocked") {
+        screenSleep.notifyPlaybackBlocked();
+      } else {
+        screenSleep.notifyPlaybackEnd();
+      }
     }
-    isPlaying = false;
   } catch (e) {
     console.error(e);
     isPlaying = false;
@@ -303,17 +461,26 @@ async function checkNews(force = false) {
 }
 
 function stopPlayback() {
+  const wasPlaying = isPlaying;
   isPlaying = false;
   lipSync.stop();
   stage.clearSpeaking();
   stage.setIdle(latestProgramData?.weather || DEMO_PROGRAM.weather, latestProgramData?.headlines);
+  if (wasPlaying) {
+    screenSleep.notifyPlaybackEnd();
+  }
 }
 
 async function startDemo() {
   if (isPlaying) stopPlayback();
   isPlaying = true;
-  await playProgram(DEMO_PROGRAM, { isDemo: true });
-  isPlaying = false;
+  screenSleep.notifyPlaybackStart();
+  try {
+    await playProgram(DEMO_PROGRAM, { isDemo: true });
+  } finally {
+    isPlaying = false;
+    screenSleep.notifyPlaybackEnd();
+  }
 }
 
 async function playTimeSignal(hour, { isTest = false } = {}) {
@@ -323,6 +490,8 @@ async function playTimeSignal(hour, { isTest = false } = {}) {
   const announcement = timeSignal.getAnnouncement(hour);
   const speaker = announcement.speaker || "caster";
   isPlaying = true;
+  screenSleep.notifyPlaybackStart();
+  let finalResult = "stopped";
 
   try {
     bannerEl.classList.add("hidden");
@@ -357,9 +526,15 @@ async function playTimeSignal(hour, { isTest = false } = {}) {
       stage.clearSpeaking();
       stage.setIdle(latestProgramData?.weather, latestProgramData?.headlines);
     }
+    finalResult = result;
     return result;
   } finally {
     isPlaying = false;
+    if (finalResult === "blocked") {
+      screenSleep.notifyPlaybackBlocked();
+    } else {
+      screenSleep.notifyPlaybackEnd();
+    }
   }
 }
 
@@ -376,16 +551,115 @@ async function checkTimeSignal() {
   }
 }
 
+function setupSleepControls() {
+  syncSleepSettingsInputs();
+
+  if (sleepOverlayEl) {
+    const wakeFromOverlay = (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      screenSleep.handleUserTapWake();
+    };
+    sleepOverlayEl.addEventListener("click", wakeFromOverlay);
+    sleepOverlayEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        wakeFromOverlay(e);
+      }
+    });
+  }
+
+  const triggerManualSleep = () => {
+    if (isPlaying) stopPlayback();
+    screenSleep.enterManualSleep();
+  };
+  if (sleepNowBtn) sleepNowBtn.addEventListener("click", triggerManualSleep);
+  if (sleepTestBtn) sleepTestBtn.addEventListener("click", triggerManualSleep);
+
+  if (demoDrawer) {
+    const extendWake = () => screenSleep.extendTempWakeIfActive();
+    demoDrawer.addEventListener("pointerdown", extendWake);
+    demoDrawer.addEventListener("change", extendWake);
+    demoDrawer.addEventListener("input", extendWake);
+  }
+
+  const refreshSleepUi = () => {
+    syncSleepSettingsInputs();
+    updateSleepStatusIndicators(screenSleep._lastState);
+  };
+
+  if (sleepEnabledToggle) {
+    sleepEnabledToggle.addEventListener("change", () => {
+      screenSleep.updateConfig({ enabled: Boolean(sleepEnabledToggle.checked) });
+      refreshSleepUi();
+    });
+  }
+
+  if (sleepSkipAwayToggle) {
+    sleepSkipAwayToggle.addEventListener("change", () => {
+      screenSleep.setSkipAwayToday(Boolean(sleepSkipAwayToggle.checked));
+      refreshSleepUi();
+    });
+  }
+
+  if (sleepDisplayModeEl) {
+    sleepDisplayModeEl.addEventListener("change", () => {
+      screenSleep.updateConfig({ displayMode: sleepDisplayModeEl.value });
+      refreshSleepUi();
+    });
+  }
+
+  const updateNightWindow = () => {
+    screenSleep.updateConfig({
+      night: {
+        enabled: Boolean(sleepNightEnabledEl?.checked),
+        start: sleepNightStartEl?.value,
+        end: sleepNightEndEl?.value,
+      },
+    });
+    refreshSleepUi();
+  };
+  if (sleepNightEnabledEl) sleepNightEnabledEl.addEventListener("change", updateNightWindow);
+  if (sleepNightStartEl) sleepNightStartEl.addEventListener("change", updateNightWindow);
+  if (sleepNightEndEl) sleepNightEndEl.addEventListener("change", updateNightWindow);
+
+  const updateAwayWindow = () => {
+    screenSleep.updateConfig({
+      weekdayAway: {
+        enabled: Boolean(sleepAwayEnabledEl?.checked),
+        start: sleepAwayStartEl?.value,
+        end: sleepAwayEndEl?.value,
+      },
+    });
+    refreshSleepUi();
+  };
+  if (sleepAwayEnabledEl) sleepAwayEnabledEl.addEventListener("change", updateAwayWindow);
+  if (sleepAwayStartEl) sleepAwayStartEl.addEventListener("change", updateAwayWindow);
+  if (sleepAwayEndEl) sleepAwayEndEl.addEventListener("change", updateAwayWindow);
+
+  if (sleepResetBtn) {
+    sleepResetBtn.addEventListener("click", () => {
+      screenSleep.resetConfig();
+      refreshSleepUi();
+    });
+  }
+}
+
 function setupControls() {
   playBtn.addEventListener("click", () => checkNews(true));
   bannerPlayBtn.addEventListener("click", () => checkNews(true));
 
   demoToggleBtn.addEventListener("click", () => {
     demoDrawer.classList.toggle("hidden");
+    if (!demoDrawer.classList.contains("hidden")) {
+      syncSleepSettingsInputs();
+      updateSleepStatusIndicators(screenSleep._lastState);
+    }
   });
   closeDemoBtn.addEventListener("click", () => {
     demoDrawer.classList.add("hidden");
   });
+
+  setupSleepControls();
 
   demoPlayBtn.addEventListener("click", startDemo);
   demoStopBtn.addEventListener("click", stopPlayback);
@@ -548,13 +822,25 @@ function setupControls() {
   if (new URLSearchParams(window.location.search).get("demo") === "1") {
     demoDrawer.classList.remove("hidden");
     hydrateProgramMeta(DEMO_PROGRAM);
+    syncSleepSettingsInputs();
+    updateSleepStatusIndicators(screenSleep._lastState);
   }
 }
 
 async function init() {
   await Promise.all([stage.preloadAssets(), timeSignal.loadManifest()]);
+  screenSleep.updateHolidays(Array.from(timeSignal.holidays));
   stage.setIdle(null, null);
   setupControls();
+
+  screenSleep.start(
+    () => ({
+      isPlaying,
+      latestProgramData,
+      lastNewsId: localStorage.getItem("lastNewsId"),
+    }),
+    applySleepUi
+  );
 
   // 起動時と1分おきに自動チェック（Fire HD 8等ではそのまま自動再生される）
   checkNews(false);

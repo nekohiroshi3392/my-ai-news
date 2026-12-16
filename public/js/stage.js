@@ -92,6 +92,7 @@ export class BroadcastStage {
     this._activeEconomyIndex = 0;
     this._sportsArticles = [];
     this._activeSportsIndex = 0;
+    this._isSleeping = false;
 
     this._startClock();
   }
@@ -161,23 +162,45 @@ export class BroadcastStage {
     weatherChar.setOutfit(available[seed % available.length]);
   }
 
-  _startClock() {
-    const update = () => {
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, "0");
-      const dd = String(now.getDate()).padStart(2, "0");
-      const w = WEEKDAYS[now.getDay()];
-      const hh = String(now.getHours()).padStart(2, "0");
-      const mi = String(now.getMinutes()).padStart(2, "0");
-      const ss = String(now.getSeconds()).padStart(2, "0");
+  _updateClock() {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    const dd = String(now.getDate()).padStart(2, "0");
+    const w = WEEKDAYS[now.getDay()];
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mi = String(now.getMinutes()).padStart(2, "0");
+    const ss = String(now.getSeconds()).padStart(2, "0");
 
-      this.clockDisplay.textContent = `${mm}/${dd} (${w}) ${hh}:${mi}:${ss}`;
-      this.idleTimeEl.textContent = `${hh}:${mi}`;
-      this.idleDateEl.textContent = `${yyyy}/${mm}/${dd} (${w})`;
-    };
-    update();
-    setInterval(update, 1000);
+    this.clockDisplay.textContent = `${mm}/${dd} (${w}) ${hh}:${mi}:${ss}`;
+    this.idleTimeEl.textContent = `${hh}:${mi}`;
+    this.idleDateEl.textContent = `${yyyy}/${mm}/${dd} (${w})`;
+  }
+
+  _startClock() {
+    this._updateClock();
+    setInterval(() => {
+      if (this._isSleeping) return;
+      this._updateClock();
+    }, 1000);
+  }
+
+  setSleeping(sleeping) {
+    const next = Boolean(sleeping);
+    if (this._isSleeping === next) return;
+    this._isSleeping = next;
+    this.appEl.classList.toggle("is-screen-sleeping", next);
+    for (const charView of Object.values(this.characters)) {
+      charView.setPaused(next);
+    }
+    if (next) {
+      this.idleDirector.stop();
+    } else {
+      this._updateClock();
+      if (this.appEl.classList.contains("scene-idle")) {
+        this.idleDirector.start();
+      }
+    }
   }
 
   updateWeather(weather, slot) {
@@ -398,7 +421,9 @@ export class BroadcastStage {
     this.characters.weather.setVisible(false);
     this.characters.weather.setSpeakingState("idle");
 
-    this.idleDirector.start();
+    if (!this._isSleeping) {
+      this.idleDirector.start();
+    }
   }
 
   playIdleAction(speaker = "caster", actionName = "panic") {
