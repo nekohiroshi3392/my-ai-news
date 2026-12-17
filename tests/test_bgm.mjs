@@ -121,7 +121,7 @@ test("normalizeBgmManifest merges partial overrides with defaults", () => {
   assert.equal(m.crossfadeMs, DEFAULT_BGM_MANIFEST.crossfadeMs);
   assert.equal(m.tracks.news.volume, 0.1);
   assert.equal(m.tracks.news.src, "audio/bgm/news.mp3");
-  assert.equal(m.tracks.ending.outroVolume, 0.26);
+  assert.equal(m.tracks.ending.outroVolume, 0.45);
 });
 
 test("BgmManager persists config to storage and updates/resets cleanly", () => {
@@ -189,7 +189,7 @@ test("BgmManager runs full broadcast sequence: opening -> news -> weather -> end
   assert.equal(mgr._activeDeckIndex, -1);
   assert.equal(mgr._activeTrackKey, null);
   const endingRamps = decks[1].rampCalls.map((c) => c.target);
-  assert.ok(endingRamps.includes(0.26));
+  assert.ok(endingRamps.includes(0.45));
   assert.equal(endingRamps[endingRamps.length - 1], 0);
 });
 
