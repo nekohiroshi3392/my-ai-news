@@ -1,0 +1,33 @@
+{
+  "openingDurationMs": 4000,
+  "crossfadeMs": 1000,
+  "outroHoldMs": 700,
+  "outroFadeOutMs": 1800,
+  "tracks": {
+    "opening": {
+      "src": "audio/bgm/opening.mp3",
+      "volume": 0.38,
+      "loop": false,
+      "label": "オープニング"
+    },
+    "news": {
+      "src": "audio/bgm/news.mp3",
+      "volume": 0.12,
+      "loop": true,
+      "label": "ニュース"
+    },
+    "weather": {
+      "src": "audio/bgm/weather.mp3",
+      "volume": 0.15,
+      "loop": true,
+      "label": "お天気"
+    },
+    "ending": {
+      "src": "audio/bgm/ending.mp3",
+      "volume": 0.16,
+      "outroVolume": 0.26,
+      "loop": true,
+      "label": "エンディング"
+    }
+  }
+}

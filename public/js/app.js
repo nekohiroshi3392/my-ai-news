@@ -1,3 +1,4 @@
+import { BgmManager } from "./bgm.js";
 import { AudioLipSyncEngine } from "./lip-sync.js";
 import { ScreenSleepManager, getNextSleepSummary } from "./screen-sleep.js";
 import { BroadcastStage } from "./stage.js";
@@ -185,6 +186,7 @@ const DEMO_PROGRAM = {
 
 const stage = new BroadcastStage();
 const lipSync = new AudioLipSyncEngine();
+const bgm = new BgmManager();
 const timeSignal = new TimeSignalManager();
 const screenSleep = new ScreenSleepManager();
 
@@ -234,6 +236,11 @@ const sleepAwayStartEl = document.getElementById("sleepAwayStart");
 const sleepAwayEndEl = document.getElementById("sleepAwayEnd");
 const sleepTestBtn = document.getElementById("sleepTestBtn");
 const sleepResetBtn = document.getElementById("sleepResetBtn");
+const bgmStatusTextEl = document.getElementById("bgmStatusText");
+const bgmEnabledToggle = document.getElementById("bgmEnabledToggle");
+const bgmVolumeSlider = document.getElementById("bgmVolumeSlider");
+const bgmVolumeValueEl = document.getElementById("bgmVolumeValue");
+const bgmStopPreviewBtn = document.getElementById("bgmStopPreviewBtn");
 
 function updateSleepClockDisplay(state) {
   if (!sleepClockTimeEl || !sleepClockDateEl || !sleepClockMetaEl) return;
@@ -334,6 +341,7 @@ function applySleepUi(state) {
   if (!sleepOverlayEl) return;
 
   if (state.shouldSleep) {
+    bgm.stopImmediate();
     demoDrawer.classList.add("hidden");
     sleepOverlayEl.classList.remove("hidden", "mode-black", "mode-dim-clock");
     if (state.displayMode === "dim_clock") {
@@ -377,11 +385,32 @@ async function playProgram(data, { isDemo = false } = {}) {
   hydrateProgramMeta(data);
   bannerEl.classList.add("hidden");
 
+  if (lines.length > 0 && bgm.getConfig().enabled) {
+    stage.presentOpening();
+    const openResult = await bgm.playOpening();
+    if (!isDemo && openResult === "blocked") {
+      bgm.stopImmediate();
+      stage.clearSpeaking();
+      bannerEl.classList.remove("hidden");
+      stage.telopEl.textContent =
+        "自動再生がブロックされました。右上の「▶ ニュースを再生」を押してください";
+      return "blocked"; // 再生済みにしない
+    }
+    if (openResult === "stopped" || !isPlaying) {
+      bgm.stopImmediate();
+      return "stopped";
+    }
+  }
+
   for (let i = 0; i < lines.length; i++) {
-    if (!isPlaying) return "stopped";
+    if (!isPlaying) {
+      bgm.stopImmediate();
+      return "stopped";
+    }
     const line = lines[i];
     const speaker = line.speaker || "caster";
     stage.presentLine(line, i, lines.length);
+    bgm.transitionForScene(line.scene);
 
     let result;
     if (isDemo || !line.audio) {
@@ -395,6 +424,7 @@ async function playProgram(data, { isDemo = false } = {}) {
     }
 
     if (result === "blocked") {
+      bgm.stopImmediate();
       stage.clearSpeaking();
       bannerEl.classList.remove("hidden");
       stage.telopEl.textContent =
@@ -402,8 +432,16 @@ async function playProgram(data, { isDemo = false } = {}) {
       return "blocked"; // 再生済みにしない
     }
     if (result === "stopped") {
+      bgm.stopImmediate();
       return "stopped";
     }
+  }
+
+  stage.presentOutro();
+  const outroResult = await bgm.playOutroAndStop();
+  if (outroResult === "stopped" || !isPlaying) {
+    bgm.stopImmediate();
+    return "stopped";
   }
 
   stage.clearSpeaking();
@@ -463,6 +501,7 @@ async function checkNews(force = false) {
 function stopPlayback() {
   const wasPlaying = isPlaying;
   isPlaying = false;
+  bgm.stopImmediate();
   lipSync.stop();
   stage.clearSpeaking();
   stage.setIdle(latestProgramData?.weather || DEMO_PROGRAM.weather, latestProgramData?.headlines);
@@ -490,6 +529,7 @@ async function playTimeSignal(hour, { isTest = false } = {}) {
   const announcement = timeSignal.getAnnouncement(hour);
   const speaker = announcement.speaker || "caster";
   isPlaying = true;
+  bgm.stopImmediate();
   screenSleep.notifyPlaybackStart();
   let finalResult = "stopped";
 
@@ -644,6 +684,73 @@ function setupSleepControls() {
   }
 }
 
+function syncBgmSettingsInputs() {
+  const cfg = bgm.getConfig();
+  if (bgmEnabledToggle) bgmEnabledToggle.checked = cfg.enabled;
+  const pct = Math.round(cfg.masterVolume * 100);
+  if (bgmVolumeSlider) bgmVolumeSlider.value = String(pct);
+  if (bgmVolumeValueEl) bgmVolumeValueEl.textContent = `${pct}%`;
+}
+
+async function refreshBgmStatusText() {
+  if (!bgmStatusTextEl) return;
+  const probe = await bgm.probeTracks();
+  if (probe.total === 0) {
+    bgmStatusTextEl.textContent = "音源未設定";
+    return;
+  }
+  if (probe.ready === probe.total) {
+    bgmStatusTextEl.textContent = `実音源 ${probe.ready}/${probe.total} 配置済み`;
+  } else {
+    bgmStatusTextEl.textContent = `実音源 ${probe.ready}/${probe.total}（未配置: ${probe.missingKeys.join(", ")}）`;
+  }
+}
+
+function setupBgmControls() {
+  syncBgmSettingsInputs();
+
+  if (bgmEnabledToggle) {
+    bgmEnabledToggle.addEventListener("change", () => {
+      bgm.updateConfig({ enabled: Boolean(bgmEnabledToggle.checked) });
+      syncBgmSettingsInputs();
+    });
+  }
+
+  if (bgmVolumeSlider) {
+    bgmVolumeSlider.addEventListener("input", () => {
+      const pct = Number(bgmVolumeSlider.value);
+      bgm.updateConfig({ masterVolume: Math.max(0, Math.min(1, pct / 100)) });
+      if (bgmVolumeValueEl) bgmVolumeValueEl.textContent = `${Math.round(pct)}%`;
+    });
+  }
+
+  document.querySelectorAll("[data-test-bgm]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (isPlaying) stopPlayback();
+      const trackKey = btn.getAttribute("data-test-bgm");
+      const res = await bgm.previewTrack(trackKey);
+      if (!bgmStatusTextEl) return;
+      if (res === "disabled") {
+        bgmStatusTextEl.textContent = "BGMがOFFです（ONにして試聴）";
+      } else if (res === "missing") {
+        bgmStatusTextEl.textContent = `${trackKey} の音源ファイルが見つかりません`;
+      } else if (res === "blocked") {
+        bgmStatusTextEl.textContent = "ブラウザに再生がブロックされました";
+      } else if (res === "ok") {
+        const label = bgm.manifest.tracks[trackKey]?.label || trackKey;
+        bgmStatusTextEl.textContent = `試聴中: ${label}`;
+      }
+    });
+  });
+
+  if (bgmStopPreviewBtn) {
+    bgmStopPreviewBtn.addEventListener("click", () => {
+      bgm.stopImmediate();
+      refreshBgmStatusText();
+    });
+  }
+}
+
 function setupControls() {
   playBtn.addEventListener("click", () => checkNews(true));
   bannerPlayBtn.addEventListener("click", () => checkNews(true));
@@ -653,6 +760,8 @@ function setupControls() {
     if (!demoDrawer.classList.contains("hidden")) {
       syncSleepSettingsInputs();
       updateSleepStatusIndicators(screenSleep._lastState);
+      syncBgmSettingsInputs();
+      refreshBgmStatusText();
     }
   });
   closeDemoBtn.addEventListener("click", () => {
@@ -660,6 +769,7 @@ function setupControls() {
   });
 
   setupSleepControls();
+  setupBgmControls();
 
   demoPlayBtn.addEventListener("click", startDemo);
   demoStopBtn.addEventListener("click", stopPlayback);
@@ -824,11 +934,13 @@ function setupControls() {
     hydrateProgramMeta(DEMO_PROGRAM);
     syncSleepSettingsInputs();
     updateSleepStatusIndicators(screenSleep._lastState);
+    syncBgmSettingsInputs();
+    refreshBgmStatusText();
   }
 }
 
 async function init() {
-  await Promise.all([stage.preloadAssets(), timeSignal.loadManifest()]);
+  await Promise.all([stage.preloadAssets(), timeSignal.loadManifest(), bgm.loadManifest()]);
   screenSleep.updateHolidays(Array.from(timeSignal.holidays));
   stage.setIdle(null, null);
   setupControls();
