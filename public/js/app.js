@@ -1,5 +1,6 @@
 import { BgmManager } from "./bgm.js";
 import { AudioLipSyncEngine } from "./lip-sync.js";
+import { getLinePauseMs } from "./pacing.js";
 import { ScreenSleepManager, getNextSleepSummary } from "./screen-sleep.js";
 import { BroadcastStage } from "./stage.js";
 import { SCHEDULED_HOURS, TimeSignalManager } from "./time-signal.js";
@@ -196,6 +197,8 @@ let isPlaying = false;
 let latestProgramData = null;
 let manualMouthState = null;
 let scheduledTimerId = null;
+let programPauseTimerId = null;
+let programPauseResolver = null;
 let demoEconomyPreviewIdx = 0;
 let demoSportsPreviewIdx = 0;
 let sleepClockTimerId = null;
@@ -361,6 +364,33 @@ function applySleepUi(state) {
   }
 }
 
+function cancelProgramPause() {
+  if (programPauseTimerId !== null) {
+    clearTimeout(programPauseTimerId);
+    programPauseTimerId = null;
+  }
+  if (programPauseResolver) {
+    const resolve = programPauseResolver;
+    programPauseResolver = null;
+    resolve("stopped");
+  }
+}
+
+function waitProgramPause(ms) {
+  if (!ms || ms <= 0 || !isPlaying) {
+    return Promise.resolve(isPlaying ? "ok" : "stopped");
+  }
+  cancelProgramPause();
+  return new Promise((resolve) => {
+    programPauseResolver = resolve;
+    programPauseTimerId = setTimeout(() => {
+      programPauseTimerId = null;
+      programPauseResolver = null;
+      resolve(isPlaying ? "ok" : "stopped");
+    }, ms);
+  });
+}
+
 async function fetchNews() {
   const res = await fetch(`data/script.json?t=${Date.now()}`);
   if (!res.ok) return null;
@@ -435,6 +465,18 @@ async function playProgram(data, { isDemo = false } = {}) {
       bgm.stopImmediate();
       return "stopped";
     }
+
+    if (i + 1 < lines.length) {
+      const pauseMs = getLinePauseMs(line, lines[i + 1]);
+      if (pauseMs > 0) {
+        stage.clearSpeaking();
+        const pauseRes = await waitProgramPause(pauseMs);
+        if (pauseRes === "stopped" || !isPlaying) {
+          bgm.stopImmediate();
+          return "stopped";
+        }
+      }
+    }
   }
 
   stage.presentOutro();
@@ -501,6 +543,7 @@ async function checkNews(force = false) {
 function stopPlayback() {
   const wasPlaying = isPlaying;
   isPlaying = false;
+  cancelProgramPause();
   bgm.stopImmediate();
   lipSync.stop();
   stage.clearSpeaking();
@@ -529,6 +572,7 @@ async function playTimeSignal(hour, { isTest = false } = {}) {
   const announcement = timeSignal.getAnnouncement(hour);
   const speaker = announcement.speaker || "caster";
   isPlaying = true;
+  cancelProgramPause();
   bgm.stopImmediate();
   screenSleep.notifyPlaybackStart();
   let finalResult = "stopped";

@@ -13,26 +13,26 @@ export const DEFAULT_BGM_MANIFEST = Object.freeze({
   tracks: {
     opening: {
       src: "audio/bgm/opening.mp3",
-      volume: 0.55,
+      volume: 0.82,
       loop: false,
       label: "オープニング",
     },
     news: {
       src: "audio/bgm/news.mp3",
-      volume: 0.24,
+      volume: 0.36,
       loop: true,
       label: "ニュース",
     },
     weather: {
       src: "audio/bgm/weather.mp3",
-      volume: 0.28,
+      volume: 0.42,
       loop: true,
       label: "お天気",
     },
     ending: {
       src: "audio/bgm/ending.mp3",
-      volume: 0.30,
-      outroVolume: 0.45,
+      volume: 0.45,
+      outroVolume: 0.68,
       loop: true,
       label: "エンディング",
     },
