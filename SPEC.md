@@ -92,6 +92,7 @@ my-ai-news/
 │   ├── js/
 │   │   ├── app.js            # 番組制御・ポーリング・時報・スリープ統合・デモUI
 │   │   ├── bgm.js            # 番組BGM再生・デュアルデッキクロスフェード・設定管理
+│   │   ├── pacing.js         # ニュース記事間・コーナー間の自然な間（ポーズ）制御
 │   │   ├── screen-sleep.js   # 就寝・留守自動消灯スケジュール・省電力制御・Fully輝度連携
 │   │   ├── time-signal.js    # 時報スケジュール・祝日判定・ニュース重複スキップ
 │   │   ├── economy.js        # 経済・テック記事正規化・切替インデックス
@@ -105,7 +106,7 @@ my-ai-news/
 │       ├── script.json       # id, weather, headlines, economy, sports, holidays, sns_trend, lines
 │       ├── history.json      # 直近48時間の放送履歴（1日内の重複ニュース除外用）
 │       └── 00.wav, 01.wav, ...
-├── tests/                    # 自動テスト（test_bgm.mjs / test_screen_sleep.mjs / test_time_signal.mjs / test_sports.mjs / test_economy.mjs / test_time_signals.py / test_irodori_tts.py / test_sports_news.py / test_economy_news.py / test_weather_prompt.py / test_news_dedup.py）
+├── tests/                    # 自動テスト（test_bgm.mjs / test_pacing.mjs / test_screen_sleep.mjs / test_time_signal.mjs / test_sports.mjs / test_economy.mjs / test_time_signals.py / test_irodori_tts.py / test_sports_news.py / test_economy_news.py / test_weather_prompt.py / test_news_dedup.py）
 ├── notebooks/
 │   └── irodori_colab.ipynb   # Google Colab (T4 GPU) での Irodori-TTS 試聴・時報生成ノートブック
 ├── ASSETS_GUIDE.md           # キャラクター素材作成ガイド

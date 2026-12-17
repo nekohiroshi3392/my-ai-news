@@ -10,10 +10,10 @@
 
 | トラックキー | ファイルパス | 流れる場面 | ループ | 基準音量 |
 | :--- | :--- | :--- | :---: | :---: |
-| `opening` | `public/audio/bgm/opening.mp3` | 番組開始時のオープニング演出（約4秒） | なし | `0.55` |
-| `news` | `public/audio/bgm/news.mp3` | 総合ニュース・解説・経済・スポーツ | あり | `0.24` |
-| `weather` | `public/audio/bgm/weather.mp3` | お天気コーナー（`weather_map`） | あり | `0.28` |
-| `ending` | `public/audio/bgm/ending.mp3` | SNSトレンド締め（`sns_trend`）＋終了後余韻 | あり | `0.30` → 余韻 `0.45` |
+| `opening` | `public/audio/bgm/opening.mp3` | 番組開始時のオープニング演出（約4秒） | なし | `0.82` |
+| `news` | `public/audio/bgm/news.mp3` | 総合ニュース・解説・経済・スポーツ | あり | `0.36` |
+| `weather` | `public/audio/bgm/weather.mp3` | お天気コーナー（`weather_map`） | あり | `0.42` |
+| `ending` | `public/audio/bgm/ending.mp3` | SNSトレンド締め（`sns_trend`）＋終了後余韻 | あり | `0.45` → 余韻 `0.68` |
 
 ---
 
