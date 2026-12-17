@@ -25,9 +25,12 @@
 - **言語:** Python 3.12 (`generate.py`)
 - **依存ライブラリ (`requirements.txt`):** `feedparser`, `google-genai`, `jpholiday`
 - **ニュース取得:**
-  - 総合ニュース: NHKニュース RSS（`https://www.nhk.or.jp/rss/news/cat0.xml`）から最新3件
-  - 経済・テックニュース: テック専門4RSS（ITmedia AI+ / CNET Japan / PC Watch / GIZMODO JP）から均等に候補取得（見出し＋リード本文、総合との重複・PR除外）
-  - スポーツニュース: NHKスポーツ RSS（`https://www.nhk.or.jp/rss/news/cat7.xml`）から候補8件（見出し＋リード本文、総合との重複除外）
+  - 総合ニュース: NHKニュース RSS（`https://www.nhk.or.jp/rss/news/cat0.xml`）から未放送3件（不足時はNHKカテゴリ別RSS `cat1`〜`cat6` から補完）
+  - 経済・テックニュース: テック専門4RSS（ITmedia AI+ / CNET Japan / PC Watch / GIZMODO JP）から均等に候補取得（見出し＋リード本文、総合・既放送との重複・PR除外）
+  - スポーツニュース: NHKスポーツ RSS（`https://www.nhk.or.jp/rss/news/cat7.xml`）から候補8件（見出し＋リード本文、総合・既放送との重複除外）
+- **放送間の重複防止（1日＋直近24時間）:**
+  - 公開中の `data/history.json`（未作成時は `data/script.json` へフォールバック）およびローカル履歴から直近24時間（`HISTORY_WINDOW_HOURS=24`）＋同一 `target_date` の放送実績を取得し、URL正規化・見出し正規化/類似度判定・トレンドキーワード正規化で既放送トピックを自動除外（全枯渇時は必要最低件数のみ履歴分から安全補填）。
+  - AI選定時は `candidate_index` で元記事とURLを紐付けるとともに、既放送トピック一覧をプロンプトへ渡して別メディアによる同一話題の重複選定も抑止し、生成後に直近48時間分を `public/data/history.json` へ保存。
 - **天気取得:** Open-Meteo API（高松市: 緯度 `34.3401`, 経度 `134.0434` / APIキー不要）
 - **去年同日の出来事取得（夜21時枠向け）:** Wikipedia API（`Portal:最近の出来事` / 年別ページ）＋ GoogleニュースRSS補完（APIキー不要）
 - **SNSトレンド取得:** Google Trends 日本版 RSS（`https://trends.google.co.jp/trending/rss?geo=JP` / APIキー不要）
@@ -94,8 +97,9 @@ my-ai-news/
 │   │   └── {speaker}_{emotion}[_talk|_blink|_blink_talk].(webp|png)
 │   └── data/                 # 自動生成される番組データ（.gitignore対象）
 │       ├── script.json       # id, weather, headlines, economy, sports, holidays, sns_trend, lines
+│       ├── history.json      # 直近48時間の放送履歴（1日内の重複ニュース除外用）
 │       └── 00.wav, 01.wav, ...
-├── tests/                    # 自動テスト（test_screen_sleep.mjs / test_time_signal.mjs / test_sports.mjs / test_economy.mjs / test_time_signals.py / test_irodori_tts.py / test_sports_news.py / test_economy_news.py / test_weather_prompt.py）
+├── tests/                    # 自動テスト（test_screen_sleep.mjs / test_time_signal.mjs / test_sports.mjs / test_economy.mjs / test_time_signals.py / test_irodori_tts.py / test_sports_news.py / test_economy_news.py / test_weather_prompt.py / test_news_dedup.py）
 ├── notebooks/
 │   └── irodori_colab.ipynb   # Google Colab (T4 GPU) での Irodori-TTS 試聴・時報生成ノートブック
 ├── ASSETS_GUIDE.md           # キャラクター素材作成ガイド

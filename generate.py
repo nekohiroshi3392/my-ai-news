@@ -1,11 +1,13 @@
 import argparse
 import base64
+import difflib
 import email.utils
 import html
 import json
 import os
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,6 +33,14 @@ WEATHER_URL = (
     f"&timezone=Asia%2FTokyo&past_days={WEATHER_PAST_DAYS}&forecast_days=2"
 )
 NHK_RSS_URL = "https://www.nhk.or.jp/rss/news/cat0.xml"
+NHK_FALLBACK_RSS_URLS = [
+    "https://www.nhk.or.jp/rss/news/cat1.xml",  # 社会
+    "https://www.nhk.or.jp/rss/news/cat5.xml",  # 経済
+    "https://www.nhk.or.jp/rss/news/cat4.xml",  # 政治
+    "https://www.nhk.or.jp/rss/news/cat6.xml",  # 国際
+    "https://www.nhk.or.jp/rss/news/cat3.xml",  # 科学・文化
+    "https://www.nhk.or.jp/rss/news/cat2.xml",  # 暮らし
+]
 NHK_SPORTS_RSS_URL = "https://www.nhk.or.jp/rss/news/cat7.xml"
 ECONOMY_RSS_FEEDS = [
     ("ITmedia AI+", "https://rss.itmedia.co.jp/rss/2.0/aiplus.xml"),
@@ -59,6 +69,10 @@ IRODORI_API_URL = os.environ.get("IRODORI_API_URL", "").strip()
 IRODORI_API_TOKEN = os.environ.get("IRODORI_API_TOKEN", "").strip()
 IRODORI_TIMEOUT_SEC = int(os.environ.get("IRODORI_TIMEOUT_SEC", "420"))
 IRODORI_FALLBACK_GEMINI = _parse_bool(os.environ.get("IRODORI_FALLBACK_GEMINI", "true"))
+HISTORY_URL = os.environ.get("HISTORY_URL", "").strip()
+HISTORY_WINDOW_HOURS = float(os.environ.get("HISTORY_WINDOW_HOURS", "24"))
+HISTORY_RETENTION_HOURS = 48
+HISTORY_MAX_BROADCASTS = 24
 
 IRODORI_STYLE_CAPTIONS = {
     "neutral": "落ち着いたニュース読み上げの話し方。",
@@ -151,12 +165,13 @@ SCRIPT_RESPONSE_SCHEMA = {
             "items": {
                 "type": "OBJECT",
                 "properties": {
+                    "candidate_index": {"type": "INTEGER"},
                     "category": {"type": "STRING"},
                     "title": {"type": "STRING"},
                     "summary": {"type": "STRING"},
                     "source": {"type": "STRING"},
                 },
-                "required": ["category", "title", "summary", "source"],
+                "required": ["candidate_index", "category", "title", "summary", "source"],
             },
         },
         "sports": {
@@ -164,6 +179,7 @@ SCRIPT_RESPONSE_SCHEMA = {
             "items": {
                 "type": "OBJECT",
                 "properties": {
+                    "candidate_index": {"type": "INTEGER"},
                     "category": {"type": "STRING"},
                     "title": {"type": "STRING"},
                     "summary": {"type": "STRING"},
@@ -172,7 +188,7 @@ SCRIPT_RESPONSE_SCHEMA = {
                         "enum": ["caster", "commentator"],
                     },
                 },
-                "required": ["category", "title", "summary", "presenter"],
+                "required": ["candidate_index", "category", "title", "summary", "presenter"],
             },
         },
         "sns_trend": {
@@ -419,6 +435,11 @@ def fetch_weather(day_offset=0, target_date=None, include_previous=False):
     return current, previous
 
 
+_TRACKING_QUERY_PARAMS = {"fbclid", "gclid", "ref", "from"}
+_TITLE_PREFIX_TAG_RE = re.compile(r"^(?:【[^】]{1,24}】|\[[^\]]{1,24}\])\s*")
+_TITLE_STRIP_CHARS_RE = re.compile(r"[\s「」『』“”\"'‘’()（）・、。,:：!！?？\-－—–〜～]+")
+
+
 def _clean_rss_text(text):
     if not text:
         return ""
@@ -428,31 +449,717 @@ def _clean_rss_text(text):
     return cleaned.strip()
 
 
-def _is_duplicate_title(title, seen_titles):
+def _normalize_url(url):
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return ""
+    scheme = parts.scheme.lower()
+    netloc = parts.netloc.lower()
+    if scheme not in ("http", "https") or not netloc:
+        return ""
+    path = parts.path.rstrip("/")
+    query_pairs = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_QUERY_PARAMS
+    ]
+    query_pairs.sort()
+    query = urllib.parse.urlencode(query_pairs)
+    return urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
+
+
+def _normalize_title_for_match(title):
+    cleaned = _clean_rss_text(title)
+    if not cleaned:
+        return ""
+    norm = unicodedata.normalize("NFKC", cleaned).strip()
+    while True:
+        stripped = _TITLE_PREFIX_TAG_RE.sub("", norm)
+        if stripped == norm:
+            break
+        norm = stripped
+    norm = _TITLE_STRIP_CHARS_RE.sub("", norm)
+    return norm.lower()
+
+
+def _normalize_keyword_for_match(keyword):
+    cleaned = _clean_rss_text(keyword)
+    if not cleaned:
+        return ""
+    norm = unicodedata.normalize("NFKC", cleaned).strip()
+    norm = re.sub(r"^[#＃]+", "", norm)
+    norm = re.sub(r"\s+", "", norm)
+    return norm.lower()
+
+
+def _extract_entry_link(entry):
+    raw_link = (
+        entry.get("link", "")
+        if isinstance(entry, dict)
+        else getattr(entry, "link", "")
+    )
+    return _normalize_url(raw_link)
+
+
+def _is_duplicate_title(title, seen_titles, fuzzy=False):
+    title_norm = _normalize_title_for_match(title)
     for other in seen_titles:
+        if not other:
+            continue
         if title == other:
             return True
         if len(title) >= 8 and len(other) >= 8 and (title.startswith(other) or other.startswith(title)):
             return True
+        other_norm = _normalize_title_for_match(other)
+        if not title_norm or not other_norm:
+            continue
+        if title_norm == other_norm:
+            return True
+        if len(title_norm) >= 8 and len(other_norm) >= 8 and (
+            title_norm.startswith(other_norm) or other_norm.startswith(title_norm)
+        ):
+            return True
+        if fuzzy and len(title_norm) >= 14 and len(other_norm) >= 14:
+            if difflib.SequenceMatcher(None, title_norm, other_norm).ratio() >= 0.68:
+                return True
     return False
 
 
-def fetch_nhk_headlines(limit=3):
+def _is_excluded_news_item(title, link="", excluded_titles=None, excluded_links=None, fuzzy=False):
+    norm_link = _normalize_url(link)
+    if norm_link and excluded_links:
+        norm_excluded = {_normalize_url(u) or str(u).strip() for u in excluded_links if u}
+        if norm_link in norm_excluded:
+            return True
+    if excluded_titles and _is_duplicate_title(title, excluded_titles, fuzzy=fuzzy):
+        return True
+    return False
+
+
+def _append_cache_buster(url, now_ts=None):
+    parts = urllib.parse.urlsplit(str(url or "").strip())
+    ts_val = str(int(time.time() if now_ts is None else now_ts))
+    query_pairs = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if k != "t"
+    ]
+    query_pairs.append(("t", ts_val))
+    return urllib.parse.urlunsplit((
+        parts.scheme,
+        parts.netloc,
+        parts.path,
+        urllib.parse.urlencode(query_pairs),
+        parts.fragment,
+    ))
+
+
+def _derive_script_fallback_url(history_url):
+    raw = str(history_url or "").strip()
+    if not raw:
+        return ""
+    parts = urllib.parse.urlsplit(raw)
+    if parts.path.endswith("/history.json"):
+        new_path = parts.path[:-len("/history.json")] + "/script.json"
+        return urllib.parse.urlunsplit((
+            parts.scheme,
+            parts.netloc,
+            new_path,
+            parts.query,
+            parts.fragment,
+        ))
+    return ""
+
+
+def _parse_broadcast_datetime(ts_str, broadcast_id=""):
+    if ts_str:
+        try:
+            dt = datetime.fromisoformat(str(ts_str).strip())
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=JST)
+            else:
+                dt = dt.astimezone(JST)
+            return dt
+        except ValueError:
+            pass
+    if broadcast_id:
+        m = re.match(r"^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$", str(broadcast_id).strip())
+        if m:
+            try:
+                return datetime(
+                    int(m.group(1)),
+                    int(m.group(2)),
+                    int(m.group(3)),
+                    int(m.group(4)),
+                    int(m.group(5)),
+                    tzinfo=JST,
+                )
+            except ValueError:
+                pass
+    return None
+
+
+def _normalize_history_entry(raw_entry):
+    if not isinstance(raw_entry, dict):
+        return None
+    entry_id = str(raw_entry.get("id") or "").strip()
+    slot = str(raw_entry.get("slot") or "").strip()
+    generated_at = str(raw_entry.get("generated_at") or "").strip()
+    target_date = str(raw_entry.get("target_date") or "").strip()
+
+    parsed_dt = _parse_broadcast_datetime(generated_at, entry_id)
+    if not generated_at and parsed_dt is not None:
+        generated_at = parsed_dt.isoformat()
+    if not target_date and parsed_dt is not None:
+        target_date = parsed_dt.date().isoformat()
+
+    headlines = []
+    for item in raw_entry.get("headlines") or []:
+        if isinstance(item, dict):
+            title = _clean_rss_text(item.get("title", ""))
+            link = _normalize_url(item.get("link", ""))
+        else:
+            title = _clean_rss_text(item)
+            link = ""
+        if title:
+            headlines.append({"title": title, "link": link})
+
+    economy = []
+    for item in raw_entry.get("economy") or []:
+        if not isinstance(item, dict):
+            continue
+        title = _clean_rss_text(item.get("title", ""))
+        source_title = _clean_rss_text(item.get("source_title", "")) or title
+        if not title and not source_title:
+            continue
+        economy.append({
+            "title": title or source_title,
+            "source_title": source_title or title,
+            "link": _normalize_url(item.get("link", "")),
+            "source": _clean_rss_text(item.get("source", "")),
+        })
+
+    sports = []
+    for item in raw_entry.get("sports") or []:
+        if not isinstance(item, dict):
+            continue
+        title = _clean_rss_text(item.get("title", ""))
+        source_title = _clean_rss_text(item.get("source_title", "")) or title
+        if not title and not source_title:
+            continue
+        sports.append({
+            "title": title or source_title,
+            "source_title": source_title or title,
+            "link": _normalize_url(item.get("link", "")),
+            "source": _clean_rss_text(item.get("source", "")) or "NHK スポーツ",
+        })
+
+    raw_sns = raw_entry.get("sns_trend")
+    if isinstance(raw_sns, dict):
+        kw = _clean_rss_text(raw_sns.get("keyword", ""))
+        src_kw = _clean_rss_text(raw_sns.get("source_keyword", "")) or kw
+        sns_trend = {"keyword": kw, "source_keyword": src_kw}
+    else:
+        sns_trend = {"keyword": "", "source_keyword": ""}
+
+    return {
+        "id": entry_id,
+        "slot": slot,
+        "target_date": target_date,
+        "generated_at": generated_at,
+        "headlines": headlines,
+        "economy": economy,
+        "sports": sports,
+        "sns_trend": sns_trend,
+    }
+
+
+def _broadcast_entry_from_script(script_data):
+    if not isinstance(script_data, dict):
+        return None
+    program_id = str(script_data.get("id") or "").strip()
+    slot = str(script_data.get("slot") or "").strip()
+    scheduled_at = str(script_data.get("scheduled_at") or "").strip()
+
+    gen_dt = _parse_broadcast_datetime("", program_id)
+    sched_dt = _parse_broadcast_datetime(scheduled_at, "")
+    if gen_dt is not None:
+        generated_at = gen_dt.isoformat()
+    elif sched_dt is not None:
+        generated_at = sched_dt.isoformat()
+    else:
+        generated_at = ""
+
+    if sched_dt is not None:
+        target_date = sched_dt.date().isoformat()
+    elif gen_dt is not None:
+        target_date = gen_dt.date().isoformat()
+    else:
+        target_date = ""
+
+    raw_sns = script_data.get("sns_trend")
+    sns_kw = _clean_rss_text(raw_sns.get("keyword", "")) if isinstance(raw_sns, dict) else ""
+
+    entry = _normalize_history_entry({
+        "id": program_id,
+        "slot": slot,
+        "target_date": target_date,
+        "generated_at": generated_at,
+        "headlines": script_data.get("headlines") or [],
+        "economy": script_data.get("economy") or [],
+        "sports": script_data.get("sports") or [],
+        "sns_trend": {"keyword": sns_kw, "source_keyword": sns_kw},
+    })
+    if not entry:
+        return None
+    if not (
+        entry["headlines"]
+        or entry["economy"]
+        or entry["sports"]
+        or entry["sns_trend"].get("keyword")
+    ):
+        return None
+    return entry
+
+
+def _entry_richness_score(entry):
+    if not isinstance(entry, dict):
+        return -1
+    score = 0
+    for h in entry.get("headlines") or []:
+        score += 2
+        if h.get("link"):
+            score += 2
+    for art in (entry.get("economy") or []) + (entry.get("sports") or []):
+        score += 2
+        if art.get("link"):
+            score += 2
+        if art.get("source_title") and art.get("source_title") != art.get("title"):
+            score += 1
+    sns = entry.get("sns_trend") or {}
+    if sns.get("keyword"):
+        score += 1
+    if sns.get("source_keyword") and sns.get("source_keyword") != sns.get("keyword"):
+        score += 1
+    return score
+
+
+def _merge_history_entries(*entry_lists):
+    merged = {}
+    order_fallback = 0
+    for entries in entry_lists:
+        for raw in entries or []:
+            entry = _normalize_history_entry(raw)
+            if not entry:
+                continue
+            key = entry["id"] or (
+                f"{entry['generated_at']}|{entry['slot']}"
+                if (entry["generated_at"] or entry["slot"])
+                else f"anon-{order_fallback}"
+            )
+            order_fallback += 1
+            if key not in merged or _entry_richness_score(entry) >= _entry_richness_score(merged[key]):
+                merged[key] = entry
+
+    result = list(merged.values())
+    result.sort(
+        key=lambda e: (
+            _parse_broadcast_datetime(e.get("generated_at"), e.get("id"))
+            or datetime.min.replace(tzinfo=JST),
+            e.get("id") or "",
+        )
+    )
+    return result
+
+
+def _fetch_json_url(url, timeout=10):
+    req_url = _append_cache_buster(url)
+    req = urllib.request.Request(
+        req_url,
+        headers={
+            "User-Agent": "my-ai-news/1.0",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return json.loads(res.read().decode("utf-8"))
+
+
+def load_broadcast_history(local_path=None, remote_url=None, local_script_path=None):
+    """ローカルおよびリモート（GitHub Pages）から直近の放送履歴を読み込む"""
+    local_path = local_path or os.path.join(OUT_DIR, "history.json")
+    local_script_path = local_script_path or os.path.join(OUT_DIR, "script.json")
+
+    local_entries = []
+    if local_path and os.path.exists(local_path):
+        try:
+            with open(local_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            raw_list = data.get("broadcasts") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+            for item in raw_list or []:
+                norm = _normalize_history_entry(item)
+                if norm:
+                    local_entries.append(norm)
+        except Exception as exc:
+            print(f"[WARN] Failed to load local history ({local_path}): {exc}")
+    elif local_script_path and os.path.exists(local_script_path):
+        try:
+            with open(local_script_path, "r", encoding="utf-8") as f:
+                script_data = json.load(f)
+            fb_entry = _broadcast_entry_from_script(script_data)
+            if fb_entry:
+                local_entries.append(fb_entry)
+        except Exception as exc:
+            print(f"[WARN] Failed to load local script history ({local_script_path}): {exc}")
+
+    remote_entries = []
+    remote_url = str(remote_url or "").strip()
+    if remote_url:
+        try:
+            data = _fetch_json_url(remote_url)
+            raw_list = data.get("broadcasts") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+            for item in raw_list or []:
+                norm = _normalize_history_entry(item)
+                if norm:
+                    remote_entries.append(norm)
+        except Exception as exc:
+            print(f"[WARN] Failed to fetch remote history ({remote_url}): {exc}")
+            fallback_url = _derive_script_fallback_url(remote_url)
+            if fallback_url:
+                try:
+                    script_data = _fetch_json_url(fallback_url)
+                    fb_entry = _broadcast_entry_from_script(script_data)
+                    if fb_entry:
+                        remote_entries.append(fb_entry)
+                except Exception as fb_exc:
+                    print(f"[WARN] Failed to fetch fallback script history ({fallback_url}): {fb_exc}")
+
+    return _merge_history_entries(remote_entries, local_entries)
+
+
+def filter_active_broadcasts(broadcasts, now_jst, target_date, window_hours=24):
+    """指定ウィンドウ（デフォルト24時間）または同一target_dateの放送履歴を抽出する"""
+    if window_hours is None or window_hours <= 0:
+        return []
+    now_jst = now_jst or datetime.now(JST)
+    target_date_str = (
+        target_date.isoformat()
+        if isinstance(target_date, date)
+        else str(target_date or "").strip()
+    )
+
+    active = []
+    max_age = timedelta(hours=window_hours)
+    max_future = timedelta(minutes=-10)
+    for raw in broadcasts or []:
+        entry = _normalize_history_entry(raw)
+        if not entry:
+            continue
+        same_target_date = bool(target_date_str and entry.get("target_date") == target_date_str)
+        entry_dt = _parse_broadcast_datetime(entry.get("generated_at"), entry.get("id"))
+        within_window = False
+        if entry_dt is not None:
+            delta = now_jst - entry_dt
+            if max_future <= delta <= max_age:
+                within_window = True
+        if same_target_date or within_window:
+            active.append(entry)
+    return active
+
+
+def extract_history_exclusions(broadcasts):
+    """有効な過去放送履歴からRSS除外用タイトル・URL・トレンド・プロンプト用トピックを抽出する"""
+    titles = []
+    seen_titles = set()
+    links = set()
+    trend_keywords = []
+    seen_trends = set()
+
+    def _add_title(val):
+        cleaned = _clean_rss_text(val)
+        if not cleaned or cleaned in seen_titles:
+            return
+        seen_titles.add(cleaned)
+        titles.append(cleaned)
+
+    def _add_trend(val):
+        cleaned = _clean_rss_text(val)
+        norm = _normalize_keyword_for_match(cleaned)
+        if not cleaned or not norm or norm in seen_trends:
+            return
+        seen_trends.add(norm)
+        trend_keywords.append(cleaned)
+
+    for entry in broadcasts or []:
+        for h in entry.get("headlines") or []:
+            _add_title(h.get("title"))
+            link = _normalize_url(h.get("link"))
+            if link:
+                links.add(link)
+        for art in (entry.get("economy") or []) + (entry.get("sports") or []):
+            _add_title(art.get("source_title"))
+            _add_title(art.get("title"))
+            link = _normalize_url(art.get("link"))
+            if link:
+                links.add(link)
+        sns = entry.get("sns_trend") or {}
+        _add_trend(sns.get("source_keyword"))
+        _add_trend(sns.get("keyword"))
+
+    prompt_topics = []
+    seen_prompt_norm = set()
+    for entry in reversed(list(broadcasts or [])):
+        for h in entry.get("headlines") or []:
+            topic = _clean_rss_text(h.get("title"))
+            norm = _normalize_title_for_match(topic)
+            if topic and norm and norm not in seen_prompt_norm:
+                seen_prompt_norm.add(norm)
+                prompt_topics.append(topic)
+        for art in (entry.get("economy") or []) + (entry.get("sports") or []):
+            topic = _clean_rss_text(art.get("title")) or _clean_rss_text(art.get("source_title"))
+            norm = _normalize_title_for_match(topic)
+            if topic and norm and norm not in seen_prompt_norm:
+                seen_prompt_norm.add(norm)
+                prompt_topics.append(topic)
+        sns = entry.get("sns_trend") or {}
+        trend_topic = _clean_rss_text(sns.get("keyword")) or _clean_rss_text(sns.get("source_keyword"))
+        trend_norm = _normalize_keyword_for_match(trend_topic)
+        if trend_topic and trend_norm and trend_norm not in seen_prompt_norm:
+            seen_prompt_norm.add(trend_norm)
+            prompt_topics.append(trend_topic)
+        if len(prompt_topics) >= 24:
+            break
+
+    return {
+        "titles": titles,
+        "links": links,
+        "trend_keywords": trend_keywords,
+        "prompt_topics": prompt_topics[:24],
+    }
+
+
+def resolve_selected_source_items(raw_items, normalized_articles, candidates):
+    """AIが生成・選択した記事をcandidate_indexまたは見出し類似度から元RSS候補へ紐付ける"""
+    articles = [a for a in (normalized_articles or []) if isinstance(a, dict)]
+    if not articles:
+        return []
+
+    valid_raw = []
+    if isinstance(raw_items, list):
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            if not str(item.get("title") or "").strip():
+                continue
+            valid_raw.append(item)
+            if len(valid_raw) >= len(articles):
+                break
+
+    cand_list = [c for c in (candidates or []) if isinstance(c, dict)]
+    resolved = []
+    for idx, art in enumerate(articles):
+        raw_item = valid_raw[idx] if idx < len(valid_raw) else {}
+        matched = None
+        cand_idx = raw_item.get("candidate_index")
+        if isinstance(cand_idx, int) and not isinstance(cand_idx, bool) and 0 <= cand_idx < len(cand_list):
+            matched = cand_list[cand_idx]
+        else:
+            art_norm = _normalize_title_for_match(art.get("title", ""))
+            art_src = _clean_rss_text(art.get("source", "")).lower()
+            best_score = 0.0
+            best_cand = None
+            art_bigrams = {art_norm[j:j + 2] for j in range(len(art_norm) - 1)} if len(art_norm) >= 2 else set()
+            for cand in cand_list:
+                cand_norm = _normalize_title_for_match(cand.get("title", ""))
+                if not art_norm or not cand_norm:
+                    continue
+                seq_score = difflib.SequenceMatcher(None, art_norm, cand_norm).ratio()
+                dice_score = 0.0
+                if art_bigrams and len(cand_norm) >= 2:
+                    cand_bigrams = {cand_norm[j:j + 2] for j in range(len(cand_norm) - 1)}
+                    dice_score = (2.0 * len(art_bigrams & cand_bigrams)) / (
+                        len(art_bigrams) + len(cand_bigrams)
+                    )
+                score = max(seq_score, dice_score)
+                cand_src = _clean_rss_text(cand.get("source", "")).lower()
+                if art_src and cand_src and art_src == cand_src:
+                    score += 0.05
+                if score > best_score:
+                    best_score = score
+                    best_cand = cand
+            if best_cand is not None and best_score >= 0.45:
+                matched = best_cand
+
+        display_title = _clean_rss_text(art.get("title", ""))
+        source_title = _clean_rss_text(matched.get("title", "")) if matched else display_title
+        link = _normalize_url(matched.get("link", "")) if matched else ""
+        source = _clean_rss_text(art.get("source", "")) or (
+            _clean_rss_text(matched.get("source", "")) if matched else ""
+        )
+        resolved.append({
+            "title": display_title,
+            "source_title": source_title or display_title,
+            "link": link,
+            "source": source,
+        })
+    return resolved
+
+
+def resolve_selected_trend_record(sns_trend, trend_candidates):
+    """選択されたSNSトレンドを候補の元キーワードへ紐付ける"""
+    kw = _clean_rss_text((sns_trend or {}).get("keyword", "") if isinstance(sns_trend, dict) else "")
+    kw_norm = _normalize_keyword_for_match(kw)
+    source_kw = kw
+    if kw_norm and trend_candidates:
+        exact_match = None
+        partial_match = None
+        for cand in trend_candidates:
+            if not isinstance(cand, dict):
+                continue
+            cand_kw = _clean_rss_text(cand.get("keyword", ""))
+            cand_norm = _normalize_keyword_for_match(cand_kw)
+            if not cand_norm:
+                continue
+            if cand_norm == kw_norm:
+                exact_match = cand_kw
+                break
+            if partial_match is None and len(cand_norm) >= 2 and len(kw_norm) >= 2 and (
+                cand_norm in kw_norm or kw_norm in cand_norm
+            ):
+                partial_match = cand_kw
+        if exact_match:
+            source_kw = exact_match
+        elif partial_match:
+            source_kw = partial_match
+    return {"keyword": kw, "source_keyword": source_kw}
+
+
+def build_broadcast_history_entry(
+    program_id,
+    slot,
+    target_date,
+    generated_at,
+    headline_items,
+    economy_articles,
+    economy_candidates,
+    sports_articles,
+    sports_candidates,
+    sns_trend,
+    trend_candidates,
+    raw_script_data=None,
+):
+    """今回放送分の履歴エントリ辞書を構築する"""
+    raw_data = raw_script_data if isinstance(raw_script_data, dict) else {}
+    target_date_str = (
+        target_date.isoformat()
+        if isinstance(target_date, date)
+        else str(target_date or "").strip()
+    )
+    generated_at_str = (
+        generated_at.isoformat()
+        if isinstance(generated_at, datetime)
+        else str(generated_at or "").strip()
+    )
+
+    headlines = []
+    for item in headline_items or []:
+        if isinstance(item, dict):
+            title = _clean_rss_text(item.get("title", ""))
+            link = _normalize_url(item.get("link", ""))
+        else:
+            title = _clean_rss_text(item)
+            link = ""
+        if title:
+            headlines.append({"title": title, "link": link})
+
+    economy = resolve_selected_source_items(
+        raw_data.get("economy"), economy_articles, economy_candidates
+    )
+    sports = resolve_selected_source_items(
+        raw_data.get("sports"), sports_articles, sports_candidates
+    )
+    trend_record = resolve_selected_trend_record(sns_trend, trend_candidates)
+
+    return {
+        "id": str(program_id or "").strip(),
+        "slot": str(slot or "").strip(),
+        "target_date": target_date_str,
+        "generated_at": generated_at_str,
+        "headlines": headlines,
+        "economy": economy,
+        "sports": sports,
+        "sns_trend": trend_record,
+    }
+
+
+def save_broadcast_history(
+    local_path,
+    existing_broadcasts,
+    new_entry,
+    now_jst,
+    retention_hours=HISTORY_RETENTION_HOURS,
+    max_broadcasts=HISTORY_MAX_BROADCASTS,
+):
+    """放送履歴を更新し、保持期間外の古い履歴を削除してJSONへ保存する"""
+    now_jst = now_jst or datetime.now(JST)
+    merged = _merge_history_entries(existing_broadcasts, [new_entry] if new_entry else [])
+
+    cutoff_delta = timedelta(hours=retention_hours)
+    today_str = now_jst.date().isoformat()
+    retained = []
+    for entry in merged:
+        entry_dt = _parse_broadcast_datetime(entry.get("generated_at"), entry.get("id"))
+        within_retention = entry_dt is not None and (now_jst - entry_dt) <= cutoff_delta
+        future_or_today = bool(entry.get("target_date") and entry["target_date"] >= today_str)
+        if within_retention or future_or_today:
+            retained.append(entry)
+
+    if max_broadcasts and max_broadcasts > 0:
+        retained = retained[-max_broadcasts:]
+
+    payload = {
+        "version": 1,
+        "updated_at": now_jst.isoformat(),
+        "broadcasts": retained,
+    }
+    parent_dir = os.path.dirname(local_path)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    with open(local_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    return payload
+
+
+def fetch_nhk_headline_items(
+    limit=3,
+    exclude_titles=None,
+    exclude_links=None,
+    primary_url=None,
+    fallback_urls=None,
+):
+    """NHK主要RSSから未放送の見出し・URLを取得し、不足時はカテゴリ別NHK RSSで補完する"""
+    if limit is None or limit <= 0:
+        return []
     import feedparser
 
-    feed = feedparser.parse(NHK_RSS_URL)
-    return [e.title for e in feed.entries[:limit]]
+    primary = NHK_RSS_URL if primary_url is None else primary_url
+    fallbacks = list(NHK_FALLBACK_RSS_URLS if fallback_urls is None else fallback_urls)
 
+    hist_titles = [_clean_rss_text(t) for t in (exclude_titles or []) if _clean_rss_text(t)]
+    hist_links = {_normalize_url(u) for u in (exclude_links or []) if _normalize_url(u)}
+    seen_titles = []
+    seen_links = set()
+    fresh = []
+    skipped = []
 
-def fetch_nhk_sports_news(limit=8, exclude_titles=None):
-    """NHKスポーツRSSから見出しとリード文を取得する（失敗時は空リストを返す）"""
-    try:
-        import feedparser
-
-        feed = feedparser.parse(NHK_SPORTS_RSS_URL)
-        excluded = [_clean_rss_text(t) for t in (exclude_titles or []) if _clean_rss_text(t)]
-        seen = list(excluded)
-        items = []
+    def _collect_from_feed(feed_url, max_collect=None):
+        collected = []
+        feed = feedparser.parse(feed_url)
         for entry in getattr(feed, "entries", []) or []:
             raw_title = (
                 entry.get("title", "")
@@ -460,21 +1167,150 @@ def fetch_nhk_sports_news(limit=8, exclude_titles=None):
                 else getattr(entry, "title", "")
             )
             title = _clean_rss_text(raw_title)
-            if not title or _is_duplicate_title(title, seen):
+            if not title or _is_pr_title(title):
                 continue
+            link = _extract_entry_link(entry)
+            if _is_excluded_news_item(
+                title,
+                link,
+                excluded_titles=seen_titles,
+                excluded_links=seen_links,
+                fuzzy=False,
+            ):
+                continue
+            seen_titles.append(title)
+            if link:
+                seen_links.add(link)
+            item = {"title": title, "link": link}
+            if _is_excluded_news_item(
+                title,
+                link,
+                excluded_titles=hist_titles,
+                excluded_links=hist_links,
+                fuzzy=True,
+            ):
+                skipped.append(item)
+                continue
+            collected.append(item)
+            if max_collect is not None and len(collected) >= max_collect:
+                break
+        return collected
+
+    try:
+        fresh.extend(_collect_from_feed(primary, max_collect=limit))
+    except Exception as exc:
+        print(f"[WARN] Failed to fetch NHK headlines RSS: {exc}")
+
+    if len(fresh) < limit and fallbacks:
+        fb_buckets = []
+        for fb_url in fallbacks:
+            try:
+                bucket = _collect_from_feed(fb_url, max_collect=limit)
+                if bucket:
+                    fb_buckets.append(bucket)
+            except Exception as exc:
+                print(f"[WARN] Failed to fetch NHK fallback RSS ({fb_url}): {exc}")
+
+        idx = 0
+        while len(fresh) < limit:
+            added_in_round = False
+            for bucket in fb_buckets:
+                if idx < len(bucket):
+                    fresh.append(bucket[idx])
+                    added_in_round = True
+                    if len(fresh) >= limit:
+                        break
+            if not added_in_round:
+                break
+            idx += 1
+
+    if len(fresh) < limit and skipped:
+        fresh.extend(skipped[:limit - len(fresh)])
+
+    return fresh[:limit]
+
+
+def fetch_nhk_headlines(limit=3, exclude_titles=None, exclude_links=None):
+    return [
+        item["title"]
+        for item in fetch_nhk_headline_items(
+            limit=limit,
+            exclude_titles=exclude_titles,
+            exclude_links=exclude_links,
+        )
+    ]
+
+
+def fetch_nhk_sports_news(
+    limit=8,
+    exclude_titles=None,
+    exclude_links=None,
+    history_titles=None,
+    history_links=None,
+    min_items=3,
+):
+    """NHKスポーツRSSから見出しとリード文を取得する（失敗時は空リストを返す）"""
+    try:
+        import feedparser
+
+        feed = feedparser.parse(NHK_SPORTS_RSS_URL)
+        hard_titles = [_clean_rss_text(t) for t in (exclude_titles or []) if _clean_rss_text(t)]
+        hard_links = {_normalize_url(u) for u in (exclude_links or []) if _normalize_url(u)}
+        hist_titles = [_clean_rss_text(t) for t in (history_titles or []) if _clean_rss_text(t)]
+        hist_links = {_normalize_url(u) for u in (history_links or []) if _normalize_url(u)}
+
+        seen_titles = list(hard_titles)
+        seen_links = set(hard_links)
+        items = []
+        fallback = []
+        for entry in getattr(feed, "entries", []) or []:
+            raw_title = (
+                entry.get("title", "")
+                if isinstance(entry, dict)
+                else getattr(entry, "title", "")
+            )
+            title = _clean_rss_text(raw_title)
+            link = _extract_entry_link(entry)
+            if not title or _is_excluded_news_item(
+                title,
+                link,
+                excluded_titles=seen_titles,
+                excluded_links=seen_links,
+                fuzzy=False,
+            ):
+                continue
+            seen_titles.append(title)
+            if link:
+                seen_links.add(link)
             raw_summary = (
                 entry.get("summary") or entry.get("description") or ""
                 if isinstance(entry, dict)
                 else getattr(entry, "summary", "") or getattr(entry, "description", "") or ""
             )
             summary = _clean_rss_text(raw_summary)
-            items.append({
+            item = {
                 "title": title,
                 "summary": summary,
-            })
-            seen.append(title)
+            }
+            if link:
+                item["link"] = link
+            if _is_excluded_news_item(
+                title,
+                link,
+                excluded_titles=hist_titles,
+                excluded_links=hist_links,
+                fuzzy=True,
+            ):
+                if len(fallback) < limit:
+                    fallback.append(item)
+                continue
+            items.append(item)
             if len(items) >= limit:
                 break
+
+        target_min = min(limit, max(0, min_items or 0))
+        if len(items) < target_min and fallback:
+            items.extend(fallback[:target_min - len(items)])
         return items
     except Exception as exc:
         print(f"[WARN] Failed to fetch NHK sports RSS: {exc}")
@@ -485,48 +1321,7 @@ def _is_pr_title(title):
     return bool(re.match(r"^(?:[\[【]\s*PR\s*[\]】]|PR[:：])", title or "", re.IGNORECASE))
 
 
-def fetch_economy_news(limit=16, per_feed_limit=5, exclude_titles=None, feeds=None):
-    """テック・経済系RSSからAI・ロボット・ガジェット記事候補を均等に取得する（失敗時は空リストを返す）"""
-    import feedparser
-
-    excluded = [_clean_rss_text(t) for t in (exclude_titles or []) if _clean_rss_text(t)]
-    seen = list(excluded)
-    buckets = []
-
-    for source_name, feed_url in (feeds if feeds is not None else ECONOMY_RSS_FEEDS):
-        bucket = []
-        try:
-            feed = feedparser.parse(feed_url)
-            for entry in getattr(feed, "entries", []) or []:
-                raw_title = (
-                    entry.get("title", "")
-                    if isinstance(entry, dict)
-                    else getattr(entry, "title", "")
-                )
-                title = _clean_rss_text(raw_title)
-                if not title or _is_pr_title(title) or _is_duplicate_title(title, seen):
-                    continue
-                raw_summary = (
-                    entry.get("summary") or entry.get("description") or ""
-                    if isinstance(entry, dict)
-                    else getattr(entry, "summary", "") or getattr(entry, "description", "") or ""
-                )
-                summary = _clean_rss_text(raw_summary)
-                if len(summary) > 220:
-                    summary = summary[:219] + "…"
-                bucket.append({
-                    "title": title,
-                    "summary": summary,
-                    "source": source_name,
-                })
-                seen.append(title)
-                if len(bucket) >= per_feed_limit:
-                    break
-        except Exception as exc:
-            print(f"[WARN] Failed to fetch economy RSS ({source_name}): {exc}")
-        if bucket:
-            buckets.append(bucket)
-
+def _round_robin_merge(buckets, limit):
     merged = []
     idx = 0
     while len(merged) < limit:
@@ -543,7 +1338,98 @@ def fetch_economy_news(limit=16, per_feed_limit=5, exclude_titles=None, feeds=No
     return merged
 
 
-def fetch_sns_trends(limit=8):
+def fetch_economy_news(
+    limit=16,
+    per_feed_limit=5,
+    exclude_titles=None,
+    feeds=None,
+    exclude_links=None,
+    history_titles=None,
+    history_links=None,
+    min_items=3,
+):
+    """テック・経済系RSSからAI・ロボット・ガジェット記事候補を均等に取得する（失敗時は空リストを返す）"""
+    import feedparser
+
+    hard_titles = [_clean_rss_text(t) for t in (exclude_titles or []) if _clean_rss_text(t)]
+    hard_links = {_normalize_url(u) for u in (exclude_links or []) if _normalize_url(u)}
+    hist_titles = [_clean_rss_text(t) for t in (history_titles or []) if _clean_rss_text(t)]
+    hist_links = {_normalize_url(u) for u in (history_links or []) if _normalize_url(u)}
+
+    seen_titles = list(hard_titles)
+    seen_links = set(hard_links)
+    buckets = []
+    fallback_buckets = []
+
+    for source_name, feed_url in (feeds if feeds is not None else ECONOMY_RSS_FEEDS):
+        bucket = []
+        fb_bucket = []
+        try:
+            feed = feedparser.parse(feed_url)
+            for entry in getattr(feed, "entries", []) or []:
+                raw_title = (
+                    entry.get("title", "")
+                    if isinstance(entry, dict)
+                    else getattr(entry, "title", "")
+                )
+                title = _clean_rss_text(raw_title)
+                if not title or _is_pr_title(title):
+                    continue
+                link = _extract_entry_link(entry)
+                if _is_excluded_news_item(
+                    title,
+                    link,
+                    excluded_titles=seen_titles,
+                    excluded_links=seen_links,
+                    fuzzy=False,
+                ):
+                    continue
+                seen_titles.append(title)
+                if link:
+                    seen_links.add(link)
+                raw_summary = (
+                    entry.get("summary") or entry.get("description") or ""
+                    if isinstance(entry, dict)
+                    else getattr(entry, "summary", "") or getattr(entry, "description", "") or ""
+                )
+                summary = _clean_rss_text(raw_summary)
+                if len(summary) > 220:
+                    summary = summary[:219] + "…"
+                item = {
+                    "title": title,
+                    "summary": summary,
+                    "source": source_name,
+                }
+                if link:
+                    item["link"] = link
+                if _is_excluded_news_item(
+                    title,
+                    link,
+                    excluded_titles=hist_titles,
+                    excluded_links=hist_links,
+                    fuzzy=True,
+                ):
+                    if len(fb_bucket) < per_feed_limit:
+                        fb_bucket.append(item)
+                    continue
+                bucket.append(item)
+                if len(bucket) >= per_feed_limit:
+                    break
+        except Exception as exc:
+            print(f"[WARN] Failed to fetch economy RSS ({source_name}): {exc}")
+        if bucket:
+            buckets.append(bucket)
+        if fb_bucket:
+            fallback_buckets.append(fb_bucket)
+
+    merged = _round_robin_merge(buckets, limit)
+    target_min = min(limit, max(0, min_items or 0))
+    if len(merged) < target_min and fallback_buckets:
+        merged.extend(_round_robin_merge(fallback_buckets, target_min - len(merged)))
+    return merged
+
+
+def fetch_sns_trends(limit=8, history_keywords=None, min_items=1):
     """Google Trends 日本版RSSから急上昇トレンドを取得する（失敗時は空リストを返す）"""
     try:
         req = urllib.request.Request(
@@ -553,22 +1439,43 @@ def fetch_sns_trends(limit=8):
         with urllib.request.urlopen(req, timeout=10) as res:
             xml_bytes = res.read()
         root = ET.fromstring(xml_bytes)
+
+        hist_kw_norm = {
+            _normalize_keyword_for_match(k)
+            for k in (history_keywords or [])
+            if _normalize_keyword_for_match(k)
+        }
+        seen_kw_norm = set()
         trends = []
-        for item in root.findall(".//item")[:limit]:
+        fallback = []
+        for item in root.findall(".//item"):
             title = (item.findtext("title") or "").strip()
-            if not title:
+            kw_norm = _normalize_keyword_for_match(title)
+            if not title or not kw_norm or kw_norm in seen_kw_norm:
                 continue
+            seen_kw_norm.add(kw_norm)
             traffic = (item.findtext(f"{{{HT_NS}}}approx_traffic") or "").strip()
             news_titles = []
             for ni in item.findall(f"{{{HT_NS}}}news_item")[:2]:
                 nt = (ni.findtext(f"{{{HT_NS}}}news_item_title") or "").strip()
                 if nt:
                     news_titles.append(nt)
-            trends.append({
+            entry = {
                 "keyword": title,
                 "traffic": traffic,
                 "news": news_titles,
-            })
+            }
+            if kw_norm in hist_kw_norm:
+                if len(fallback) < limit:
+                    fallback.append(entry)
+                continue
+            trends.append(entry)
+            if len(trends) >= limit:
+                break
+
+        target_min = min(limit, max(0, min_items or 0))
+        if len(trends) < target_min and fallback:
+            trends.extend(fallback[:target_min - len(trends)])
         return trends
     except Exception as exc:
         print(f"[WARN] Failed to fetch Google Trends RSS: {exc}")
@@ -1017,6 +1924,7 @@ def build_prompt(
     economy_news=None,
     previous_weather_info=None,
     last_year_events=None,
+    recent_topics=None,
 ):
     target_date = target_date or datetime.now(JST).date()
     weekday_str = WEEKDAYS_JA[target_date.weekday()]
@@ -1053,14 +1961,14 @@ def build_prompt(
     economy_items = [e for e in (economy_news or []) if isinstance(e, dict) and e.get("title")]
     if economy_items:
         economy_lines = []
-        for e in economy_items:
+        for idx, e in enumerate(economy_items):
             src_tag = f"[{e['source']}] " if e.get("source") else ""
             lead = f" / リード: {e['summary']}" if e.get("summary") else ""
-            economy_lines.append(f"- {src_tag}見出し: {e['title']}{lead}")
+            economy_lines.append(f"- [ID:{idx}] {src_tag}見出し: {e['title']}{lead}")
         economy_block = "\n".join(economy_lines)
         economy_flow_guide = """3. 【経済・テックニュースコーナー（scene: "economy"）】
    - 下記の「経済・テックニュース候補」から**AI・ロボット／ドローン・ガジェット・最新テックの経済／ビジネス話題**を中心に、同一の発表・製品が重複しないよう最大3本（通常3本、候補が少ない場合は取得件数分）を選ぶ。特定分野に偏りすぎないようジャンルバランスも意識すること。
-   - 選んだ記事を出力JSONの "economy" 配列に格納する。各要素の "category" には短いジャンル名（例: 生成AI、ロボット、ガジェット、テック経済 等）、"title" には画面用の見出し（20〜36文字程度）、"summary" には画面カード用の2〜3行の簡潔な記事要約（55〜95文字程度）、"source" には候補のメディア名（例: ITmedia AI+、CNET Japan 等）を入れること。
+   - 選んだ記事を出力JSONの "economy" 配列に格納する。各要素の "candidate_index" には選んだ候補の [ID:N] の整数 N、"category" には短いジャンル名（例: 生成AI、ロボット、ガジェット、テック経済 等）、"title" には画面用の見出し（20〜36文字程度）、"summary" には画面カード用の2〜3行の簡潔な記事要約（55〜95文字程度）、"source" には候補のメディア名（例: ITmedia AI+、CNET Japan 等）を入れること。
    - **進行・掛け合いルール**: 総合ニュースと同じように、各記事（economy_index: 0, 1, 2）について、まず caster が記事を分かりやすく紹介し、直後に caster（生活者・ユーザー目線）と commentator（ビジネス・市場・技術動向の視点）で **2往復程度の短い討論・意見交換** を行う。
    - **シーン指定**: このコーナーのセリフ（casterの紹介も討論も含めすべて）は **scene: "economy"** とし、対応する記事の 0 始まりインデックスを **economy_index** に設定すること（議論中も scene: "discussion" へ切り替えず "economy" のままにする）。
    - **事実厳守**: 製品名・価格・スペック・企業名・数値は必ず下記の見出し・リード文に記載された事実のみを用い、記載のない数値や仕様を創作しないこと。"""
@@ -1072,9 +1980,9 @@ def build_prompt(
     sports_items = [s for s in (sports_news or []) if isinstance(s, dict) and s.get("title")]
     if sports_items:
         sports_lines = []
-        for s in sports_items:
+        for idx, s in enumerate(sports_items):
             lead = f" / リード: {s['summary']}" if s.get("summary") else ""
-            sports_lines.append(f"- 見出し: {s['title']}{lead}")
+            sports_lines.append(f"- [ID:{idx}] 見出し: {s['title']}{lead}")
         sports_block = "\n".join(sports_lines)
     else:
         sports_block = "- （取得できなかったため、スポーツニュースコーナーは省略し sports は [] にしてください）"
@@ -1082,14 +1990,14 @@ def build_prompt(
     if len(sports_items) >= 3:
         sports_flow_guide = """4. 【スポーツニュースコーナー（scene: "sports"）】
    - 下記の「スポーツニュース候補」から重複のない3件を選び、出力JSONの "sports" 配列に格納する（index 0・1は presenter: "caster"、index 2は presenter: "commentator"）。
-   - 各記事の "category" には短い競技・リーグ名（例: サッカー、プロ野球、NBA、スキー 等）、"title" には画面用の見出し（20〜36文字程度）、"summary" には画面カード用の2〜3行の簡潔な記事要約（55〜95文字程度）を入れること。
+   - 各記事の "candidate_index" には選んだ候補の [ID:N] の整数 N、"category" には短い競技・リーグ名（例: サッカー、プロ野球、NBA、スキー 等）、"title" には画面用の見出し（20〜36文字程度）、"summary" には画面カード用の2〜3行の簡潔な記事要約（55〜95文字程度）を入れること。
    - **キャスター単独パート（sports_index: 0, 1）**: casterが単独で2件を順番に記事としてテンポよく読み上げる（各記事1〜2セリフ、emotion は明るい話題なら "happy" または "neutral"、commentatorとの掛け合いは行わない）。
    - **コメンテーター注目パート（sports_index: 2）**: 続いてcommentatorが、casterが読んだ2件以外の候補から別の1件を選んで紹介・コメントする（1〜2セリフ、speaker は "commentator" のみ）。
    - **コメンテーターの語り口ルール**: 単なる原稿読みではなく、解説者自身の目線で自然に切り込むこと。毎回同じ大袈裟な言い回しにならないよう、記事の主題に合わせて自然な導入（例：「私が今注目しているのは〜」「個人的に気になっているのが〜」「この試合で注目なのが〜」「勝負のポイントとして見たいのが〜」「〇〇選手に注目しているのですが〜」など）を使い分け、見どころ・勝負の鍵・背景への視点を1つ添えること。
    - **事実厳守**: 勝敗・スコア・順位・選手名・チーム名は必ず下記の見出し・リード文に記載された事実のみを用い、記載のない数値や結果を創作しないこと。"""
     elif sports_items:
         sports_flow_guide = """4. 【スポーツニュースコーナー（scene: "sports"）】
-   - 下記の「スポーツニュース候補」から最大2件を "sports" 配列に格納し（presenter はすべて "caster"）、casterが単独で記事としてテンポよく読み上げる（各記事1〜2セリフ、sports_index は 0 から順に設定、commentatorパートは省略）。
+   - 下記の「スポーツニュース候補」から最大2件を "sports" 配列に格納し（各要素に選んだ候補の [ID:N] の整数 N を "candidate_index" として設定、presenter はすべて "caster"）、casterが単独で記事としてテンポよく読み上げる（各記事1〜2セリフ、sports_index は 0 から順に設定、commentatorパートは省略）。
    - **事実厳守**: 勝敗・スコア・順位・選手名・チーム名は必ず下記の見出し・リード文に記載された事実のみを用い、記載のない数値や結果を創作しないこと。"""
     else:
         sports_flow_guide = """4. 【スポーツニュースコーナー（今回は省略）】
@@ -1216,6 +2124,15 @@ def build_prompt(
     else:
         trends_block = "- （取得できなかったため、季節や生活にまつわる身近でポジティブな話題を1つ選んでください）"
 
+    clean_recent_topics = [_clean_rss_text(t) for t in (recent_topics or []) if _clean_rss_text(t)]
+    if clean_recent_topics:
+        dedup_rule_line = "\n- 「本日これまでの放送で既に取り上げた話題（重複禁止）」と同じニュース・同じ発表・同じ試合・同じトレンドは、別メディアの記事であっても重複して選ばないこと。"
+        recent_topics_block = "\n".join([f"- {t}" for t in clean_recent_topics])
+        recent_topics_section = f"\n\n本日これまでの放送で既に取り上げた話題（重複禁止）:\n{recent_topics_block}"
+    else:
+        dedup_rule_line = ""
+        recent_topics_section = ""
+
     return f"""
 以下のニュース見出し・経済・テックニュース候補・スポーツニュース候補・天気情報・SNS急上昇トレンド候補から、{program_label}の短い台本をJSONで作成してください。
 本日の放送日: {date_label}
@@ -1239,10 +2156,10 @@ def build_prompt(
 【出力形式（JSONのみ・余計な説明不要）】
 {{
   "economy": [
-    {{"category": "ジャンル名", "title": "画面カード用の記事見出し", "summary": "画面カード用の2〜3行要約（55〜95文字程度）", "source": "メディア名"}}
+    {{"candidate_index": 0, "category": "ジャンル名", "title": "画面カード用の記事見出し", "summary": "画面カード用の2〜3行要約（55〜95文字程度）", "source": "メディア名"}}
   ],
   "sports": [
-    {{"category": "競技・リーグ名", "title": "画面カード用の記事見出し", "summary": "画面カード用の2〜3行要約（55〜95文字程度）", "presenter": "caster"|"commentator"}}
+    {{"candidate_index": 0, "category": "競技・リーグ名", "title": "画面カード用の記事見出し", "summary": "画面カード用の2〜3行要約（55〜95文字程度）", "presenter": "caster"|"commentator"}}
   ],
   "sns_trend": {{
     "keyword": "選んだSNSトレンドキーワード（短く）",
@@ -1260,7 +2177,7 @@ def build_prompt(
 - economy_index は scene: "economy" のセリフにのみ 0 始まりで設定し、他の scene には付けないこと。
 - sports_index は scene: "sports" のセリフにのみ 0 始まりで設定し、他の scene には付けないこと。
 - scene: "sns_trend" のセリフは1〜2個にまとめ、speaker は必ず "caster" にすること。
-- text は画面テロップ用の自然な表記（漢字・英字・記号可）、reading は音声合成（TTS）専用の表記にすること。
+- text は画面テロップ用の自然な表記（漢字・英字・記号可）、reading は音声合成（TTS）専用の表記にすること。{dedup_rule_line}
 - reading 作成ルール（全文をひらがなにするとイントネーションが崩れるため、誤読されやすい部分だけ開くこと）：
   1. 固有名詞・人名・地名・選手名・企業名・製品名で誤読されやすい漢字はひらがな・カタカナにする（例：上方演芸→かみがたえんげい、高松市→たかまつし）。
   2. 読みが複数ある同形異音語は文脈に合わせてひらがなにする（例：今日→きょう、行う→おこなう、市場→しじょう、人気→にんき、1日→ついたち/いちにち、日本→にほん、〜中→ちゅう/じゅう、風→かぜ/ふう、勝敗・得点など）。
@@ -1279,7 +2196,7 @@ def build_prompt(
 {weather_block}
 
 SNSトレンド候補（Google Trends JP）:
-{trends_block}
+{trends_block}{recent_topics_section}
 """
 
 
@@ -1455,6 +2372,7 @@ def generate_script(
     poll_sec,
     has_sports_source=True,
     has_economy_source=True,
+    return_raw=False,
 ):
     if mode == "batch":
         try:
@@ -1479,11 +2397,14 @@ def generate_script(
     else:
         data = generate_script_realtime(client, prompt)
 
-    return normalize_script_data(
+    normalized = normalize_script_data(
         data,
         has_sports_source=has_sports_source,
         has_economy_source=has_economy_source,
     )
+    if return_raw:
+        return (*normalized, data)
+    return normalized
 
 
 def _write_audio_bytes(audio_bytes, out_path):
@@ -1863,6 +2784,22 @@ def parse_args():
         action="store_true",
         help="Disable automatic fallback to Gemini TTS when Irodori-TTS fails",
     )
+    parser.add_argument(
+        "--history-url",
+        default=HISTORY_URL,
+        help="URL of published history.json to avoid duplicate news across broadcasts",
+    )
+    parser.add_argument(
+        "--history-hours",
+        type=float,
+        default=HISTORY_WINDOW_HOURS,
+        help="Lookback window in hours for duplicate news filtering (0 disables)",
+    )
+    parser.add_argument(
+        "--no-history",
+        action="store_true",
+        help="Disable broadcast history deduplication for this run",
+    )
     return parser.parse_args()
 
 
@@ -1879,7 +2816,9 @@ def _write_github_outputs(schedule_info):
 
 def main():
     args = parse_args()
+    now_jst = datetime.now(JST)
     schedule_info = resolve_schedule(
+        now_jst=now_jst,
         event_name=os.environ.get("GITHUB_EVENT_NAME", ""),
         triggered_cron=os.environ.get("GITHUB_EVENT_SCHEDULE", ""),
         forced_slot=args.slot,
@@ -1898,16 +2837,57 @@ def main():
         f"[INFO] mode={args.mode}, tts_provider={args.tts_provider}, script_model={SCRIPT_MODEL}, "
         f"tts_model={TTS_MODEL}, tts_interval={args.tts_interval}s"
     )
+
+    effective_history_hours = 0 if args.no_history else args.history_hours
+    history_path = os.path.join(OUT_DIR, "history.json")
+    script_path = os.path.join(OUT_DIR, "script.json")
+    existing_history = load_broadcast_history(
+        local_path=history_path,
+        remote_url=args.history_url,
+        local_script_path=script_path,
+    )
+    active_history = filter_active_broadcasts(
+        existing_history,
+        now_jst=now_jst,
+        target_date=schedule_info["target_date"],
+        window_hours=effective_history_hours,
+    )
+    history_excl = extract_history_exclusions(active_history)
+    print(
+        f"[HISTORY] loaded={len(existing_history)} active={len(active_history)} "
+        f"exclude_titles={len(history_excl['titles'])} exclude_links={len(history_excl['links'])} "
+        f"exclude_trends={len(history_excl['trend_keywords'])}"
+    )
+
     weather_target_date, weather_day_offset = resolve_weather_target(schedule_info)
     weather_info, previous_weather_info = fetch_weather(
         day_offset=weather_day_offset,
         target_date=weather_target_date,
         include_previous=True,
     )
-    headline_list = fetch_nhk_headlines(limit=3)
-    economy_news = fetch_economy_news(limit=16, per_feed_limit=5, exclude_titles=headline_list)
-    sports_news = fetch_nhk_sports_news(limit=8, exclude_titles=headline_list)
-    trends = fetch_sns_trends(limit=8)
+    headline_items = fetch_nhk_headline_items(
+        limit=3,
+        exclude_titles=history_excl["titles"],
+        exclude_links=history_excl["links"],
+    )
+    headline_list = [h["title"] for h in headline_items]
+    headline_links = {h["link"] for h in headline_items if h.get("link")}
+    economy_news = fetch_economy_news(
+        limit=16,
+        per_feed_limit=5,
+        exclude_titles=headline_list,
+        exclude_links=headline_links,
+        history_titles=history_excl["titles"],
+        history_links=history_excl["links"],
+    )
+    sports_news = fetch_nhk_sports_news(
+        limit=8,
+        exclude_titles=headline_list,
+        exclude_links=headline_links,
+        history_titles=history_excl["titles"],
+        history_links=history_excl["links"],
+    )
+    trends = fetch_sns_trends(limit=8, history_keywords=history_excl["trend_keywords"])
     last_year_events = None
     if schedule_info["slot"] == "night":
         last_year_events = fetch_last_year_events(schedule_info["target_date"])
@@ -1933,8 +2913,9 @@ def main():
         economy_news=economy_news,
         previous_weather_info=previous_weather_info,
         last_year_events=last_year_events,
+        recent_topics=history_excl["prompt_topics"],
     )
-    sns_trend, lines, sports_articles, economy_articles = generate_script(
+    sns_trend, lines, sports_articles, economy_articles, raw_script_data = generate_script(
         client,
         prompt,
         args.mode,
@@ -1942,6 +2923,7 @@ def main():
         args.batch_poll,
         has_sports_source=bool(sports_news),
         has_economy_source=bool(economy_news),
+        return_raw=True,
     )
     make_audio(
         client,
@@ -1956,9 +2938,11 @@ def main():
         fallback_gemini=False if args.no_irodori_fallback else IRODORI_FALLBACK_GEMINI,
     )
 
+    generated_at = datetime.now(JST)
+    program_id = generated_at.strftime("%Y%m%d-%H%M")
     target_date = schedule_info["target_date"]
     program = {
-        "id": datetime.now(JST).strftime("%Y%m%d-%H%M"),
+        "id": program_id,
         "slot": schedule_info["slot"],
         "weather": weather_info,
         "headlines": headline_list,
@@ -1975,9 +2959,31 @@ def main():
     if schedule_info["scheduled_at"]:
         program["scheduled_at"] = schedule_info["scheduled_at"]
 
-    with open(os.path.join(OUT_DIR, "script.json"), "w", encoding="utf-8") as f:
+    with open(script_path, "w", encoding="utf-8") as f:
         json.dump(program, f, ensure_ascii=False, indent=2)
-    print(f"[INFO] Generated {len(lines)} lines -> {OUT_DIR}/script.json")
+    print(f"[INFO] Generated {len(lines)} lines -> {script_path}")
+
+    history_entry = build_broadcast_history_entry(
+        program_id=program_id,
+        slot=schedule_info["slot"],
+        target_date=target_date,
+        generated_at=generated_at,
+        headline_items=headline_items,
+        economy_articles=economy_articles,
+        economy_candidates=economy_news,
+        sports_articles=sports_articles,
+        sports_candidates=sports_news,
+        sns_trend=sns_trend,
+        trend_candidates=trends,
+        raw_script_data=raw_script_data,
+    )
+    saved_history = save_broadcast_history(
+        history_path,
+        existing_history,
+        history_entry,
+        now_jst=generated_at,
+    )
+    print(f"[HISTORY] Saved {len(saved_history['broadcasts'])} broadcast(s) -> {history_path}")
 
 
 if __name__ == "__main__":

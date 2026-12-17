@@ -98,7 +98,15 @@ jobs:
           GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
           BROADCAST_SLOT: ${{ github.event.inputs.slot || 'auto' }}
           SCHEDULED_RUN: ${{ github.event.inputs.scheduled || 'false' }}
-        run: python generate.py
+          HISTORY_URL: ${{ vars.HISTORY_URL || '' }}
+          HISTORY_WINDOW_HOURS: ${{ vars.HISTORY_WINDOW_HOURS || '24' }}
+        run: |
+          if [ -z "${HISTORY_URL}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+            OWNER=$(printf '%s' "${GITHUB_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')
+            REPO="${GITHUB_REPOSITORY#*/}"
+            export HISTORY_URL="https://${OWNER}.github.io/${REPO}/data/history.json"
+          fi
+          python generate.py
 
       - name: Upload Pages artifact
         if: steps.schedule_check.outputs.should_run == 'true'
