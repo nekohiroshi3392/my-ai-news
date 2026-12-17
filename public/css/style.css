@@ -88,6 +88,11 @@ html, body {
   --bg-bottom: #060913;
 }
 
+#app.scene-opening {
+  --bg-top: #172554;
+  --bg-bottom: #070d1f;
+}
+
 #app.scene-time_signal {
   --bg-top: #0f2942;
   --bg-bottom: #071120;
@@ -190,6 +195,11 @@ html, body {
   color: #e0f2fe;
   border-color: rgba(56, 189, 248, 0.45);
   font-weight: 600;
+}
+
+#app.scene-opening .corner-pill {
+  color: #e0e7ff;
+  border-color: rgba(129, 140, 248, 0.65);
 }
 
 #app.scene-economy .corner-pill {
@@ -297,6 +307,7 @@ html, body {
 
 #app.scene-idle #idle-panel,
 #app.scene-time_signal #idle-panel,
+#app.scene-opening #topic-panel,
 #app.scene-studio #topic-panel,
 #app.scene-discussion #topic-panel,
 #app.scene-economy #economy-panel,
@@ -971,6 +982,7 @@ html, body {
   transition: opacity 0.35s ease;
 }
 
+#app.scene-opening #studio-desk,
 #app.scene-studio #studio-desk,
 #app.scene-discussion #studio-desk,
 #app.scene-economy #studio-desk,
@@ -1009,6 +1021,7 @@ html, body {
   color: #fff;
 }
 
+.speaker-tag.role-opening { background: #4f46e5; }
 .speaker-tag.role-caster { background: var(--caster-color); }
 .speaker-tag.role-commentator { background: var(--commentator-color); }
 .speaker-tag.role-weather { background: var(--weather-color); }
@@ -1340,4 +1353,32 @@ html, body {
 #app.is-screen-sleeping #demo-drawer {
   visibility: hidden;
   pointer-events: none;
+}
+
+/* ===== BGM Settings ===== */
+.bgm-settings-section {
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  gap: 8px;
+}
+
+.bgm-volume-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bgm-slider {
+  flex: 1;
+  min-width: 0;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+.bgm-volume-value {
+  min-width: 36px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-sub);
 }

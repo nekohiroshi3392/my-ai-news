@@ -229,6 +229,29 @@
           <button type="button" id="sleepResetBtn" class="btn-secondary">初期値に戻す</button>
         </div>
       </div>
+      <div class="drawer-section bgm-settings-section">
+        <div class="drawer-label-row">
+          <span class="drawer-label">番組BGM設定</span>
+          <span id="bgmStatusText" class="sleep-status-text">確認中...</span>
+        </div>
+        <label class="drawer-toggle">
+          <input type="checkbox" id="bgmEnabledToggle" checked />
+          <span>番組BGMを有効にする</span>
+        </label>
+        <div class="bgm-volume-row">
+          <label for="bgmVolumeSlider" class="drawer-inline-label">BGM音量</label>
+          <input type="range" id="bgmVolumeSlider" class="bgm-slider" min="0" max="100" step="5" value="100" />
+          <span id="bgmVolumeValue" class="bgm-volume-value">100%</span>
+        </div>
+        <div class="drawer-grid">
+          <button type="button" data-test-bgm="opening">OP</button>
+          <button type="button" data-test-bgm="news">ニュース</button>
+          <button type="button" data-test-bgm="weather">天気</button>
+          <button type="button" data-test-bgm="ending">ED</button>
+          <button type="button" id="bgmStopPreviewBtn">■ 停止</button>
+        </div>
+        <p class="drawer-hint">※ public/audio/bgm/ に opening / news / weather / ending.mp3 を配置</p>
+      </div>
       <div class="drawer-section">
         <button id="demoPlayBtn" type="button" class="btn-accent full-width">▶ 全7シーン デモ番組を再生</button>
         <button id="demoStopBtn" type="button" class="btn-secondary full-width">■ 停止して待機へ戻る</button>

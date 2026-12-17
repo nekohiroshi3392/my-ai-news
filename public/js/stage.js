@@ -11,6 +11,7 @@ import {
 } from "./sports.js";
 
 const SPEAKER_META = {
+  opening: { label: "OPENING", roleClass: "role-opening" },
   caster: { label: "キャスター", roleClass: "role-caster" },
   commentator: { label: "コメンテーター", roleClass: "role-commentator" },
   weather: { label: "お天気キャスター", roleClass: "role-weather" },
@@ -19,6 +20,7 @@ const SPEAKER_META = {
 
 const SCENE_BADGES = {
   idle: "待機中",
+  opening: "OPENING / オープニング",
   time_signal: "TIME SIGNAL / 時報",
   studio: "STUDIO / ニュース",
   discussion: "DISCUSSION / 解説",
@@ -377,6 +379,7 @@ export class BroadcastStage {
   _applySceneClasses(scene) {
     const validScenes = [
       "idle",
+      "opening",
       "time_signal",
       "studio",
       "discussion",
@@ -432,6 +435,32 @@ export class BroadcastStage {
 
   stopIdleActions() {
     this.idleDirector.stop();
+  }
+
+  presentOpening() {
+    this.idleDirector.stop();
+    this._applySceneClasses("opening");
+    this._setSpeakerTag("opening");
+    this.telopEl.textContent = "まもなくニュースをお伝えします — MORNING AI NEWS";
+    this.progressBarEl.style.width = "0%";
+
+    this.characters.caster.setVisible(true);
+    this.characters.caster.setEmotion("happy");
+    this.characters.caster.setSpeakingState("idle");
+
+    this.characters.commentator.setVisible(true);
+    this.characters.commentator.setEmotion("neutral");
+    this.characters.commentator.setSpeakingState("idle");
+
+    this.characters.weather.setVisible(false);
+    this.characters.weather.setSpeakingState("idle");
+  }
+
+  presentOutro() {
+    this.clearSpeaking();
+    this.characters.caster.setSpeakingState("idle");
+    this.characters.commentator.setSpeakingState("idle");
+    this.characters.weather.setSpeakingState("idle");
   }
 
   presentLine(line, index, total) {
