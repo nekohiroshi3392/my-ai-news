@@ -27,33 +27,6 @@ from generate import (
 DEFAULT_OUT_DIR = "public/audio/time"
 DEFAULT_TIME_SIGNAL_HOURS = [1, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23]
 
-HOUR_READINGS = {
-    0: "ごぜんれいじ",
-    1: "ごぜんいちじ",
-    2: "ごぜんにじ",
-    3: "ごぜんさんじ",
-    4: "ごぜんよじ",
-    5: "ごぜんごじ",
-    6: "ごぜんろくじ",
-    7: "ごぜんしちじ",
-    8: "ごぜんはちじ",
-    9: "ごぜんくじ",
-    10: "ごぜんじゅうじ",
-    11: "ごぜんじゅういちじ",
-    12: "ごごじゅうにじ",
-    13: "ごごいちじ",
-    14: "ごごにじ",
-    15: "ごごさんじ",
-    16: "ごごよじ",
-    17: "ごごごじ",
-    18: "ごごろくじ",
-    19: "ごごしちじ",
-    20: "ごごはちじ",
-    21: "ごごくじ",
-    22: "ごごじゅうじ",
-    23: "ごごじゅういちじ",
-}
-
 
 def format_time_signal_text(hour):
     if not 0 <= hour <= 23:
@@ -66,9 +39,7 @@ def format_time_signal_text(hour):
 
 
 def format_time_signal_reading(hour):
-    if hour not in HOUR_READINGS:
-        raise ValueError(f"hour must be 0..23, got {hour}")
-    return f"{HOUR_READINGS[hour]}を、おしらせします。"
+    return format_time_signal_text(hour)
 
 
 def parse_hours_arg(raw):
@@ -225,7 +196,7 @@ def generate_audio_files(
                 timeout_sec=req_timeout,
                 key_fn=lambda idx, item: f"{item['hour']:02d}",
                 filename_fn=lambda idx, item: item["filename"],
-                use_reading=True,
+                use_reading=False,
             )
             for k in done_keys:
                 completed.add(int(k))
