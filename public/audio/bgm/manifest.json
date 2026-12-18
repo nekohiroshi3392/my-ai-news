@@ -1,6 +1,6 @@
 {
-  "openingDurationMs": 4000,
-  "crossfadeMs": 1000,
+  "openingDurationMs": 10000,
+  "crossfadeMs": 2000,
   "outroHoldMs": 700,
   "outroFadeOutMs": 1800,
   "tracks": {
@@ -13,6 +13,7 @@
     "news": {
       "src": "audio/bgm/news.mp3",
       "volume": 0.36,
+      "startSec": 30,
       "loop": true,
       "label": "ニュース"
     },
