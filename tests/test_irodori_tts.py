@@ -177,8 +177,10 @@ class TestIrodoriTTS(unittest.TestCase):
     def test_time_signals_irodori_without_gemini_client(self):
         items = generate_time_signals.build_time_signal_items([9, 20], speaker="caster")
         factory_calls = []
+        captured_kwargs = []
 
         def fake_irodori(pending, out_dir, **kwargs):
+            captured_kwargs.append(kwargs)
             for item in pending:
                 with open(os.path.join(out_dir, item["filename"]), "wb") as f:
                     f.write(_fake_wav_bytes())
@@ -202,6 +204,7 @@ class TestIrodoriTTS(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(tmpdir, "09.wav")))
             self.assertTrue(os.path.exists(os.path.join(tmpdir, "20.wav")))
         self.assertEqual(factory_calls, [])
+        self.assertEqual(captured_kwargs[0].get("use_reading"), False)
 
     def test_colab_notebook_valid_json_and_python(self):
         nb_path = Path(__file__).resolve().parent.parent / "notebooks" / "irodori_colab.ipynb"

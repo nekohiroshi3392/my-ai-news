@@ -30,13 +30,13 @@ class TestGenerateTimeSignals(unittest.TestCase):
         self.assertEqual(format_time_signal_text(16), "午後4時をお知らせします。")
         self.assertEqual(format_time_signal_text(20), "午後8時をお知らせします。")
 
-        # Verify tricky Japanese hour readings (4=yoji, 7=shichiji, 9=kuji)
-        self.assertEqual(format_time_signal_reading(4), "ごぜんよじを、おしらせします。")
-        self.assertEqual(format_time_signal_reading(7), "ごぜんしちじを、おしらせします。")
-        self.assertEqual(format_time_signal_reading(9), "ごぜんくじを、おしらせします。")
-        self.assertEqual(format_time_signal_reading(16), "ごごよじを、おしらせします。")
-        self.assertEqual(format_time_signal_reading(19), "ごごしちじを、おしらせします。")
-        self.assertEqual(format_time_signal_reading(21), "ごごくじを、おしらせします。")
+        # Verify natural kanji-kana readings preserve pitch accent for 午前/午後 and hours
+        self.assertEqual(format_time_signal_reading(4), "午前4時をお知らせします。")
+        self.assertEqual(format_time_signal_reading(7), "午前7時をお知らせします。")
+        self.assertEqual(format_time_signal_reading(9), "午前9時をお知らせします。")
+        self.assertEqual(format_time_signal_reading(16), "午後4時をお知らせします。")
+        self.assertEqual(format_time_signal_reading(19), "午後7時をお知らせします。")
+        self.assertEqual(format_time_signal_reading(21), "午後9時をお知らせします。")
 
     def test_parse_hours_arg(self):
         self.assertEqual(parse_hours_arg("scheduled"), DEFAULT_TIME_SIGNAL_HOURS)
