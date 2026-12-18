@@ -110,16 +110,24 @@ test("normalizeBgmConfig and computeTrackGain clamp values safely", () => {
   assert.equal(computeTrackGain(2, 1, true), 1);
 });
 
-test("normalizeBgmManifest merges partial overrides with defaults", () => {
+test("normalizeBgmManifest merges partial overrides with defaults and preserves startSec", () => {
+  assert.equal(DEFAULT_BGM_MANIFEST.openingDurationMs, 10000);
+  assert.equal(DEFAULT_BGM_MANIFEST.crossfadeMs, 2000);
+  assert.equal(DEFAULT_BGM_MANIFEST.tracks.news.startSec, 30);
+  assert.equal(DEFAULT_BGM_MANIFEST.tracks.opening.startSec, 0);
+
   const m = normalizeBgmManifest({
     openingDurationMs: 2500,
     tracks: {
-      news: { volume: 0.1 },
+      news: { volume: 0.1, startSec: 18 },
+      weather: { startSec: -5 },
     },
   });
   assert.equal(m.openingDurationMs, 2500);
   assert.equal(m.crossfadeMs, DEFAULT_BGM_MANIFEST.crossfadeMs);
   assert.equal(m.tracks.news.volume, 0.1);
+  assert.equal(m.tracks.news.startSec, 18);
+  assert.equal(m.tracks.weather.startSec, 0);
   assert.equal(m.tracks.news.src, "audio/bgm/news.mp3");
   assert.equal(m.tracks.ending.outroVolume, 0.68);
 });
@@ -159,10 +167,11 @@ test("BgmManager runs full broadcast sequence: opening -> news -> weather -> end
   assert.equal(decks[0].playCalls[0].src, "audio/bgm/opening.mp3");
   assert.equal(mgr._activeTrackKey, "opening");
 
-  // Transition to studio -> crossfades from deck 0 (opening) to deck 1 (news)
+  // Transition to studio -> crossfades from deck 0 (opening) to deck 1 (news) at startSec=30
   assert.equal(await mgr.transitionForScene("studio"), "ok");
   assert.equal(decks[1].playCalls.length, 1);
   assert.equal(decks[1].playCalls[0].src, "audio/bgm/news.mp3");
+  assert.equal(decks[1].playCalls[0].opts.startSec, 30);
   assert.equal(mgr._activeTrackKey, "news");
 
   // Subsequent news/discussion/economy/sports scenes keep the same news track without restarting
@@ -232,4 +241,14 @@ test("BgmManager stopImmediate cancels in-flight opening wait cleanly", async ()
   const res = await openPromise;
   assert.equal(res, "stopped");
   assert.equal(mgr._activeDeckIndex, -1);
+});
+
+test("BgmManager previewTrack passes track startSec", async () => {
+  const storage = createMemoryStorage();
+  const { factory, decks } = createFakeDeckFactory();
+  const mgr = new BgmManager({ storage, deckFactory: factory });
+
+  assert.equal(await mgr.previewTrack("news"), "ok");
+  assert.equal(decks[0].playCalls[0].src, "audio/bgm/news.mp3");
+  assert.equal(decks[0].playCalls[0].opts.startSec, 30);
 });

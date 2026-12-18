@@ -6,26 +6,29 @@ export const DEFAULT_BGM_CONFIG = Object.freeze({
 });
 
 export const DEFAULT_BGM_MANIFEST = Object.freeze({
-  openingDurationMs: 4000,
-  crossfadeMs: 1000,
+  openingDurationMs: 10000,
+  crossfadeMs: 2000,
   outroHoldMs: 700,
   outroFadeOutMs: 1800,
   tracks: {
     opening: {
       src: "audio/bgm/opening.mp3",
       volume: 0.82,
+      startSec: 0,
       loop: false,
       label: "オープニング",
     },
     news: {
       src: "audio/bgm/news.mp3",
       volume: 0.36,
+      startSec: 30,
       loop: true,
       label: "ニュース",
     },
     weather: {
       src: "audio/bgm/weather.mp3",
       volume: 0.42,
+      startSec: 0,
       loop: true,
       label: "お天気",
     },
@@ -33,6 +36,7 @@ export const DEFAULT_BGM_MANIFEST = Object.freeze({
       src: "audio/bgm/ending.mp3",
       volume: 0.45,
       outroVolume: 0.68,
+      startSec: 0,
       loop: true,
       label: "エンディング",
     },
@@ -49,6 +53,12 @@ function clampNonNegMs(value, fallback) {
   const num = Number(value);
   if (!Number.isFinite(num) || num < 0) return fallback;
   return Math.round(num);
+}
+
+function clampNonNegSec(value, fallback = 0) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  return num;
 }
 
 export function normalizeBgmConfig(raw) {
@@ -83,6 +93,7 @@ export function normalizeBgmManifest(raw) {
           ? custom.src
           : base.src ?? null,
       volume: clamp01(custom.volume, base.volume ?? 0.15),
+      startSec: clampNonNegSec(custom.startSec, base.startSec ?? 0),
       loop:
         typeof custom.loop === "boolean"
           ? custom.loop
@@ -166,6 +177,9 @@ class BrowserAudioDeck {
     this._currentGain = 0;
     this._endedHandler = null;
     this._errorHandler = null;
+    this._metadataHandler = null;
+    this._metadataTimerId = null;
+    this._playSeq = 0;
   }
 
   _ensureGainNode() {
@@ -201,6 +215,49 @@ class BrowserAudioDeck {
       this.audio.removeEventListener("error", this._errorHandler);
       this._errorHandler = null;
     }
+    if (this._metadataHandler) {
+      this.audio.removeEventListener("loadedmetadata", this._metadataHandler);
+      this._metadataHandler = null;
+    }
+    if (this._metadataTimerId !== null) {
+      clearTimeout(this._metadataTimerId);
+      this._metadataTimerId = null;
+    }
+  }
+
+  _seekSafely(sec) {
+    if (!Number.isFinite(sec) || sec <= 0) return;
+    try {
+      const dur = this.audio.duration;
+      const clamped =
+        Number.isFinite(dur) && dur > 0.2 ? Math.min(sec, Math.max(0, dur - 0.1)) : sec;
+      this.audio.currentTime = clamped;
+    } catch {
+      // ignore if browser refuses seek
+    }
+  }
+
+  _waitForMetadata(seq, timeoutMs = 3000) {
+    if (this.audio.readyState >= 1) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        if (this._metadataHandler) {
+          this.audio.removeEventListener("loadedmetadata", this._metadataHandler);
+          this._metadataHandler = null;
+        }
+        if (this._metadataTimerId !== null) {
+          clearTimeout(this._metadataTimerId);
+          this._metadataTimerId = null;
+        }
+        resolve(ok && seq === this._playSeq);
+      };
+      this._metadataHandler = () => finish(true);
+      this.audio.addEventListener("loadedmetadata", this._metadataHandler, { once: true });
+      this._metadataTimerId = setTimeout(() => finish(false), timeoutMs);
+    });
   }
 
   setGainImmediate(value) {
@@ -256,7 +313,9 @@ class BrowserAudioDeck {
     }, stepMs);
   }
 
-  async play(src, { loop = true, initialGain = 0, onEnded = null } = {}) {
+  async play(src, { loop = true, startSec = 0, initialGain = 0, onEnded = null } = {}) {
+    this._playSeq += 1;
+    const seq = this._playSeq;
     this._clearListeners();
     this._ensureGainNode();
 
@@ -272,12 +331,16 @@ class BrowserAudioDeck {
       }
     }
 
-    this.audio.loop = Boolean(loop);
-    this.setGainImmediate(initialGain);
+    if (seq !== this._playSeq) return "stopped";
+
+    const safeStartSec = clampNonNegSec(startSec, 0);
+    const shouldCustomLoop = Boolean(loop) && safeStartSec > 0;
+    this.audio.loop = Boolean(loop) && !shouldCustomLoop;
+    this.setGainImmediate(safeStartSec > 0 ? 0 : initialGain);
     this.audio.src = src;
     this.audio.currentTime = 0;
 
-    return await new Promise((resolve) => {
+    const startResult = await new Promise((resolve) => {
       let settled = false;
       const settle = (status) => {
         if (settled) return;
@@ -286,6 +349,17 @@ class BrowserAudioDeck {
       };
 
       this._endedHandler = () => {
+        if (seq !== this._playSeq) return;
+        if (shouldCustomLoop) {
+          this._seekSafely(safeStartSec);
+          try {
+            const p = this.audio.play();
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          } catch {
+            // ignore
+          }
+          return;
+        }
         if (typeof onEnded === "function") onEnded();
       };
       this._errorHandler = () => {
@@ -318,9 +392,28 @@ class BrowserAudioDeck {
         }
       }
     });
+
+    if (seq !== this._playSeq) {
+      return "stopped";
+    }
+    if (startResult !== "ok") {
+      return startResult;
+    }
+
+    if (safeStartSec > 0) {
+      await this._waitForMetadata(seq);
+      if (seq !== this._playSeq) {
+        return "stopped";
+      }
+      this._seekSafely(safeStartSec);
+      this.setGainImmediate(initialGain);
+    }
+
+    return "ok";
   }
 
   stop() {
+    this._playSeq += 1;
     this._clearFadeTimer();
     this._clearListeners();
     this.setGainImmediate(0);
@@ -558,6 +651,7 @@ export class BgmManager {
 
     const playStatus = await deck.play(track.src, {
       loop: false,
+      startSec: track.startSec || 0,
       initialGain: 0,
       onEnded: () => {
         if (endedResolve) {
@@ -637,6 +731,7 @@ export class BgmManager {
 
     const playStatus = await nextDeck.play(track.src, {
       loop: track.loop !== false,
+      startSec: track.startSec || 0,
       initialGain: 0,
     });
 
@@ -740,6 +835,7 @@ export class BgmManager {
 
     const status = await deck.play(track.src, {
       loop: track.loop !== false,
+      startSec: track.startSec || 0,
       initialGain: 0,
       onEnded: () => {
         if (opId === this._operationId && this._activeDeckIndex === deckIndex) {
