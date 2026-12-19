@@ -6,7 +6,7 @@ export const DEFAULT_BGM_CONFIG = Object.freeze({
 });
 
 export const DEFAULT_BGM_MANIFEST = Object.freeze({
-  openingDurationMs: 10000,
+  openingDurationMs: 6000,
   crossfadeMs: 2000,
   outroHoldMs: 700,
   outroFadeOutMs: 1800,
