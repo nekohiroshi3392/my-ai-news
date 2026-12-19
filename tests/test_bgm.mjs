@@ -111,7 +111,7 @@ test("normalizeBgmConfig and computeTrackGain clamp values safely", () => {
 });
 
 test("normalizeBgmManifest merges partial overrides with defaults and preserves startSec", () => {
-  assert.equal(DEFAULT_BGM_MANIFEST.openingDurationMs, 10000);
+  assert.equal(DEFAULT_BGM_MANIFEST.openingDurationMs, 6000);
   assert.equal(DEFAULT_BGM_MANIFEST.crossfadeMs, 2000);
   assert.equal(DEFAULT_BGM_MANIFEST.tracks.news.startSec, 30);
   assert.equal(DEFAULT_BGM_MANIFEST.tracks.opening.startSec, 0);

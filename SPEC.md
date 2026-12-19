@@ -68,7 +68,7 @@
   - **操作:** 画面タップで10分一時点灯、`🌙` ボタンで即時手動消灯、設定パネルで「今日は在宅（当日のみ留守消灯スキップ）」・時間帯変更（`localStorage` 保存）に対応
   - **Fully Kiosk Browser JS 連携:** `window.fully.setScreenBrightness` が利用可能な環境（JavaScript Interface 有効時）では、Web側の消灯と連動してバックライト輝度を `0` に下げ、復帰時に元の輝度へ自動復元（無料版やPCブラウザでもそのままWeb黒画面スリープとして動作）
 - **番組BGM機能（`bgm.js` / `public/audio/bgm/manifest.json`）:**
-  - **演出フロー:** 番組開始時にオープニング演出（約10秒、`opening` 曲） → ニュース本編（`studio` / `discussion` / `economy` / `sports` は `news` 曲を30秒地点から再生・ループ、設定追加で個別曲も可） → お天気コーナー（`weather` 曲） → SNSトレンド締め（`ending` 曲） → 終了後約2.5秒のアウトロ余韻（少し持ち上げてフェードアウト）後に `idle` 復帰
+  - **演出フロー:** 番組開始時にオープニング演出（約6秒、`opening` 曲） → ニュース本編（`studio` / `discussion` / `economy` / `sports` は `news` 曲を30秒地点から再生・ループ、設定追加で個別曲も可） → お天気コーナー（`weather` 曲） → SNSトレンド締め（`ending` 曲） → 終了後約2.5秒のアウトロ余韻（少し持ち上げてフェードアウト）後に `idle` 復帰
   - **音声分離 & フェード:** `lip-sync.js` の `AnalyserNode` と完全に別系統のデュアルデッキ再生＋Web Audio `GainNode` クロスフェード（約2秒）を採用し、口パク誤反応を防止。未配置トラックは番組再生を止めずに安全スキップし、`NotAllowedError` 時のみ自動再生ブロック扱いとする
   - **設定UI:** 設定パネル（`⚙`）から BGM ON/OFF・音量スライダー（`localStorage` 保存）・配置チェック・各トラック試聴が可能（詳細は [BGM_GUIDE.md](BGM_GUIDE.md)）
 

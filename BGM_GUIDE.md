@@ -10,7 +10,7 @@
 
 | トラックキー | ファイルパス | 流れる場面 | 開始位置 | ループ | 基準音量 |
 | :--- | :--- | :--- | :---: | :---: | :---: |
-| `opening` | `public/audio/bgm/opening.mp3` | 番組開始時のオープニング演出（約10秒） | `0秒` | なし | `0.82` |
+| `opening` | `public/audio/bgm/opening.mp3` | 番組開始時のオープニング演出（約6秒） | `0秒` | なし | `0.82` |
 | `news` | `public/audio/bgm/news.mp3` | 総合ニュース・解説・経済・スポーツ | `30秒` | あり（30秒〜） | `0.36` |
 | `weather` | `public/audio/bgm/weather.mp3` | お天気コーナー（`weather_map`） | `0秒` | あり | `0.42` |
 | `ending` | `public/audio/bgm/ending.mp3` | SNSトレンド締め（`sns_trend`）＋終了後余韻 | `0秒` | あり | `0.45` → 余韻 `0.68` |
@@ -37,7 +37,7 @@ ffmpeg -y -i input_opening.wav -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 44100 -b:a 
 
 ## 3. `public/audio/bgm/manifest.json` のカスタマイズ
 
-- **`openingDurationMs`**: オープニング演出の待ち時間（ミリ秒、デフォルト `10000`）。
+- **`openingDurationMs`**: オープニング演出の待ち時間（ミリ秒、デフォルト `6000`）。
 - **`crossfadeMs`**: コーナー切替時のクロスフェード時間（ミリ秒、デフォルト `2000`）。
 - **`startSec`**: トラックの再生開始位置（秒、デフォルト `0`。`news` はイントロを飛ばして `30` 秒から再生＆ループ時も30秒へ復帰）。
 - **`outroHoldMs` / `outroFadeOutMs`**: SNSトレンド終了後の余韻保持時間（`700`）とフェードアウト時間（`1800`）。
