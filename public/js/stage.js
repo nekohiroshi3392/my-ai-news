@@ -3,6 +3,7 @@ import {
   normalizeEconomyArticles,
   resolveEconomyArticleIndex,
 } from "./economy.js";
+import { resolveTopicHeading } from "./headlines.js";
 import { IdleDirector } from "./idle-director.js";
 import {
   buildTickerText,
@@ -44,6 +45,7 @@ export class BroadcastStage {
     this.idleWeatherIcon = document.getElementById("idle-weather-icon");
     this.idleWeatherCityEl = document.getElementById("idle-weather-city");
     this.idleWeatherSummary = document.getElementById("idle-weather-summary");
+    this.topicHeadingEl = document.getElementById("topic-heading");
     this.topicListEl = document.getElementById("topic-list");
 
     this.economyPanelEl = document.getElementById("economy-panel");
@@ -205,10 +207,19 @@ export class BroadcastStage {
     }
   }
 
+  setProgramSlot(slot) {
+    if (slot !== undefined) {
+      this._programSlot = slot || null;
+    }
+    if (this.topicHeadingEl) {
+      this.topicHeadingEl.textContent = resolveTopicHeading(this._programSlot);
+    }
+  }
+
   updateWeather(weather, slot) {
     if (!weather) return;
     if (slot !== undefined) {
-      this._programSlot = slot || null;
+      this.setProgramSlot(slot);
     }
     const isTomorrow = this._programSlot === "night";
     if (this.weatherHeadingEl) {
@@ -247,7 +258,10 @@ export class BroadcastStage {
     }
   }
 
-  updateHeadlines(headlines) {
+  updateHeadlines(headlines, slot) {
+    if (slot !== undefined) {
+      this.setProgramSlot(slot);
+    }
     if (!Array.isArray(headlines) || headlines.length === 0) return;
     this._headlines = headlines;
     this.topicListEl.innerHTML = "";

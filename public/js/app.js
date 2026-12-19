@@ -7,6 +7,7 @@ import { SCHEDULED_HOURS, TimeSignalManager } from "./time-signal.js";
 
 const DEMO_PROGRAM = {
   id: "demo-program",
+  slot: "morning",
   weather: {
     text: "晴れ時々曇り",
     icon: "⛅",
@@ -399,8 +400,10 @@ async function fetchNews() {
 
 function hydrateProgramMeta(data) {
   if (!data) return;
-  if (data.weather) stage.updateWeather(data.weather, data.slot ?? null);
-  if (data.headlines) stage.updateHeadlines(data.headlines);
+  const slot = data.slot ?? null;
+  stage.setProgramSlot(slot);
+  if (data.weather) stage.updateWeather(data.weather, slot);
+  if (data.headlines) stage.updateHeadlines(data.headlines, slot);
   stage.updateEconomy(data.economy || []);
   stage.updateSports(data.sports || []);
   if (data.sns_trend) stage.updateSnsTrend(data.sns_trend);
